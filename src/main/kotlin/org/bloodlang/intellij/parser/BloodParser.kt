@@ -66,6 +66,36 @@ private class BloodParserImpl(private val b: PsiBuilder) {
 
     private fun look(k: Int): IElementType? = b.lookAhead(k)
 
+    private fun lookAt(k: Int): IElementType? = if (k == 0) tt() else look(k)
+
+    /**
+     * Skips one interpolated string literal starting at lookahead index
+     * [startIndex] (`T.STRING_START`) and returns the index just after its
+     * matching `STRING_END`. Nested strings inside holes raise/lower a depth
+     * counter. Returns null when EOF is reached before the literal closes, so
+     * callers can conservatively reject a heuristic rather than read tokens
+     * inside a hole as syntax.
+     */
+    private fun skipStringLiteralAhead(startIndex: Int): Int? {
+        if (lookAt(startIndex) !== T.STRING_START) return null
+        var depth = 0
+        var k = startIndex
+        var guard = 0
+        while (guard++ < 1_000_000) {
+            val type = lookAt(k) ?: return null
+            when (type) {
+                T.STRING_START -> depth++
+                T.STRING_END -> {
+                    depth--
+                    if (depth == 0) return k + 1
+                }
+                else -> {}
+            }
+            k++
+        }
+        return null
+    }
+
     private fun mark(): Marker = b.mark()
 
     private fun advance() {
@@ -86,7 +116,94 @@ private class BloodParserImpl(private val b: PsiBuilder) {
         m.done(T.CONTEXTUAL_KEYWORD)
     }
 
-    /** Consumes the current identifier as a [T.REFERENCE_EXPR] composite. */
+    /**
+     * Consumes the current token, stepping over an entire interpolated string
+     * (including any nested strings/holes inside its `${...}` holes) when the
+     * current token starts one. Generic token-consuming loops use this so hole
+     * code tokens never leak into unrelated parser states.
+     */
+    private fun advanceOrString() {
+        if (at(T.STRING_START)) parseStringLiteral() else advance()
+    }
+
+    /**
+     * Parses one interpolated ordinary/block string as a [T.STRING_LITERAL]
+     * composite. String pieces stay leaves; every hole becomes a [T.STRING_HOLE]:
+     *
+     *  * `$name`: `STRING_NAME_START` (`$`) followed by a [T.REFERENCE_EXPR]
+     *    whose only leaf is the `IDENTIFIER` (so rename/reference ranges exclude `$`);
+     *  * `${expr}`: `STRING_INTERP_START`, the normal expression parsed by
+     *    [scanExpr] (with nested strings/holes, scopes, patterns and closures),
+     *    then `STRING_INTERP_END`.
+     *
+     * Raw, byte and C strings are single opaque tokens and never reach this
+     * method. `STRING_TEXT`, `STRING_ESCAPE` (`\...`, `$$`) and the delimiters
+     * themselves create no references. The parser tolerates unterminated strings
+     * and unterminated holes: markers are always closed and the loop always
+     * makes progress.
+     */
+    private fun parseStringLiteral() {
+        if (!at(T.STRING_START)) return
+        val literal = mark()
+        advance() // STRING_START (" or """)
+        var guard = 0
+        while (!eof() && guard++ < 1_000_000) {
+            when (tt()) {
+                T.STRING_TEXT, T.STRING_ESCAPE -> advance()
+                T.STRING_NAME_START -> {
+                    val hole = mark()
+                    advance() // $
+                    if (at(T.IDENTIFIER)) {
+                        wrapReference()
+                    }
+                    hole.done(T.STRING_HOLE)
+                }
+                T.STRING_INTERP_START -> {
+                    val hole = mark()
+                    advance() // ${
+                    if (!eof() && !at(T.STRING_INTERP_END)) {
+                        scanExpr(
+                            Stop(
+                                newline = false,
+                                comma = false,
+                                brace = false,
+                                letElse = false,
+                                semicolon = false,
+                                rparen = false,
+                                rbracket = false,
+                                rbrace = false,
+                            ),
+                        )
+                    }
+                    // Tolerant recovery: consume any leftover tokens up to the
+                    // matching hole end without leaking them to the host string.
+                    var tailGuard = 0
+                    while (!eof() && !at(T.STRING_INTERP_END) && tailGuard++ < 1_000_000) {
+                        advanceOrString()
+                    }
+                    if (at(T.STRING_INTERP_END)) advance()
+                    hole.done(T.STRING_HOLE)
+                }
+                T.STRING_END -> {
+                    advance()
+                    break
+                }
+                T.STRING_START -> {
+                    // Defensive: a nested START here is malformed input; consume
+                    // it as its own literal rather than leaking its pieces.
+                    parseStringLiteral()
+                }
+                else -> advanceOrString()
+            }
+        }
+        literal.done(T.STRING_LITERAL)
+    }
+
+    /**
+     * Consumes the current identifier as a [T.REFERENCE_EXPR] composite. Also
+     * used for `$name` interpolation identifiers, so the reference text is just
+     * the name and never includes the `$` token.
+     */
     private fun wrapReference() {
         val m = mark()
         advance()
@@ -154,9 +271,9 @@ private class BloodParserImpl(private val b: PsiBuilder) {
                 at(T.AT) -> parseAttribute()
                 at(T.SEMICOLON) -> advance()
                 at(T.KEYWORD) || at(T.IDENTIFIER) -> parseTopLevelItem()
-                else -> advance()
+                else -> advanceOrString()
             }
-            if (b.currentOffset == before && !eof()) advance()
+            if (b.currentOffset == before && !eof()) advanceOrString()
         }
         rootMarker.done(root)
         return b.treeBuilt
@@ -239,7 +356,7 @@ private class BloodParserImpl(private val b: PsiBuilder) {
                 parseTestRest()
                 m.done(T.TEST_DECL)
             }
-            atContextual("prop") && look(1) == T.STRING -> {
+            atContextual("prop") && look(1) == T.STRING_START -> {
                 wrapContextual()
                 parseTestRest()
                 m.done(T.TEST_DECL)
@@ -291,6 +408,7 @@ private class BloodParserImpl(private val b: PsiBuilder) {
         var depth = 0
         while (!eof()) {
             val type = tt()
+            if (type === T.STRING_INTERP_END) return
             if (type === open) {
                 depth++
                 advance()
@@ -298,6 +416,8 @@ private class BloodParserImpl(private val b: PsiBuilder) {
                 depth--
                 advance()
                 if (depth <= 0) return
+            } else if (type === T.STRING_START) {
+                parseStringLiteral()
             } else {
                 advance()
             }
@@ -393,7 +513,7 @@ private class BloodParserImpl(private val b: PsiBuilder) {
                 nl && !prevTokenRequiresContinuation() &&
                     !(type === T.IDENTIFIER && text() in clauseWords) &&
                     type !== T.ARROW -> return
-                else -> advance()
+                else -> advanceOrString()
             }
         }
     }
@@ -403,6 +523,7 @@ private class BloodParserImpl(private val b: PsiBuilder) {
         advance() // (
         var guard = 0
         while (!eof() && guard++ < 100_000) {
+            if (at(T.STRING_INTERP_END)) break
             if (at(T.RPAREN)) {
                 advance()
                 break
@@ -414,7 +535,7 @@ private class BloodParserImpl(private val b: PsiBuilder) {
             }
             val before = b.currentOffset
             parseSingleParam()
-            if (b.currentOffset == before && !eof() && !at(T.RPAREN)) advance()
+            if (b.currentOffset == before && !eof() && !at(T.RPAREN)) advanceOrString()
         }
         list.done(T.PARAM_LIST)
     }
@@ -501,7 +622,7 @@ private class BloodParserImpl(private val b: PsiBuilder) {
                     scanType(stopAtComma = true, stopAtRparen = true, stopAtClauses = false, stopAtNewline = false)
                 }
             }
-            else -> advance()
+            else -> advanceOrString()
         }
     }
 
@@ -545,7 +666,7 @@ private class BloodParserImpl(private val b: PsiBuilder) {
                 type === T.RBRACE -> break
                 type === T.KEYWORD -> advance()
                 type === T.LPAREN -> scanParenTypeContent()
-                else -> advance()
+                else -> advanceOrString()
             }
         }
         list.done(T.TYPE_PARAM_LIST)
@@ -579,6 +700,8 @@ private class BloodParserImpl(private val b: PsiBuilder) {
         var guard = 0
         while (!eof() && guard++ < 1_000_000) {
             val type = tt() ?: return
+            // Never scan across the end of an enclosing `${...}` hole.
+            if (type === T.STRING_INTERP_END) return
             if (angleDepth == 0) {
                 if (type === T.COMMA && stopAtComma) return
                 if (type === T.EQ && stopAtAssign) return
@@ -596,6 +719,12 @@ private class BloodParserImpl(private val b: PsiBuilder) {
                 ) return
             }
             when {
+                type === T.STRING_START -> {
+                    parseStringLiteral()
+                    lastType = T.STRING_END
+                    lastText = ""
+                    first = false
+                }
                 type === T.LPAREN -> {
                     scanParenTypeContent()
                     lastType = T.RPAREN
@@ -775,7 +904,7 @@ private class BloodParserImpl(private val b: PsiBuilder) {
                 }
                 at(T.RBRACE) -> return
                 atIdent() -> wrapReference()
-                else -> advance()
+                else -> advanceOrString()
             }
         }
     }
@@ -816,7 +945,7 @@ private class BloodParserImpl(private val b: PsiBuilder) {
                 at(T.RBRACE) -> return
                 newlineBeforeCurrent() && !at(T.LBRACE) -> return
                 atIdent() -> wrapReference()
-                else -> advance()
+                else -> advanceOrString()
             }
         }
     }
@@ -842,7 +971,7 @@ private class BloodParserImpl(private val b: PsiBuilder) {
                 stopAtRbrace = true, stopAtAssign = false,
             )
             if (at(T.COMMA)) advance()
-            if (b.currentOffset == before && !at(T.RPAREN)) advance()
+            if (b.currentOffset == before && !at(T.RPAREN)) advanceOrString()
         }
     }
 
@@ -885,7 +1014,7 @@ private class BloodParserImpl(private val b: PsiBuilder) {
                 f.drop()
             }
             if (at(T.COMMA)) advance()
-            if (b.currentOffset == before && !eof() && !at(T.RBRACE)) advance()
+            if (b.currentOffset == before && !eof() && !at(T.RBRACE)) advanceOrString()
         }
         list.done(T.FIELD_LIST)
     }
@@ -912,7 +1041,7 @@ private class BloodParserImpl(private val b: PsiBuilder) {
                 at(T.RBRACE) -> return
                 newlineBeforeCurrent() -> return
                 atIdent() -> wrapReference()
-                else -> advance()
+                else -> advanceOrString()
             }
         }
     }
@@ -948,10 +1077,10 @@ private class BloodParserImpl(private val b: PsiBuilder) {
                 }
                 v.done(T.VARIANT_DECL)
             } else {
-                advance()
+                advanceOrString()
             }
             if (at(T.COMMA)) advance()
-            if (b.currentOffset == before && !eof() && !at(T.RBRACE)) advance()
+            if (b.currentOffset == before && !eof() && !at(T.RBRACE)) advanceOrString()
         }
         list.done(T.VARIANT_LIST)
     }
@@ -1020,7 +1149,7 @@ private class BloodParserImpl(private val b: PsiBuilder) {
                 }
                 newlineBeforeCurrent() -> return
                 atIdent() -> wrapReference()
-                else -> advance()
+                else -> advanceOrString()
             }
         }
     }
@@ -1063,7 +1192,7 @@ private class BloodParserImpl(private val b: PsiBuilder) {
                 }
                 newlineBeforeCurrent() -> return
                 atIdent() -> wrapReference()
-                else -> advance()
+                else -> advanceOrString()
             }
         }
     }
@@ -1111,7 +1240,7 @@ private class BloodParserImpl(private val b: PsiBuilder) {
                 }
                 newlineBeforeCurrent() -> return
                 atIdent() -> wrapReference()
-                else -> advance()
+                else -> advanceOrString()
             }
         }
     }
@@ -1125,7 +1254,7 @@ private class BloodParserImpl(private val b: PsiBuilder) {
                 parseBraceListWithReferences()
             } else {
                 while (!eof() && !at(T.RBRACE) && !newlineBeforeCurrent()) {
-                    if (atIdent()) wrapReference() else advance()
+                    if (atIdent()) wrapReference() else advanceOrString()
                 }
             }
         }
@@ -1149,8 +1278,15 @@ private class BloodParserImpl(private val b: PsiBuilder) {
 
     private fun parseTestRest() {
         if (atKeyword("test")) advance() else if (atContextual("prop")) wrapContextual()
-        // Title string(s).
-        while (!eof() && (tt() === T.STRING || tt() === T.BLOCK_STRING || tt() === T.RAW_STRING)) advance()
+        // Title string(s): interpolated ordinary/block strings are parsed as
+        // STRING_LITERAL (holes included); raw/byte/C titles stay opaque tokens.
+        while (!eof()) {
+            when {
+                at(T.STRING_START) -> parseStringLiteral()
+                at(T.RAW_STRING) || at(T.BYTE_STRING) || at(T.C_STRING) -> advance()
+                else -> break
+            }
+        }
         // Anything before the body (for example `needs { ... }`) is scanned lightly.
         var guard = 0
         while (!eof() && guard++ < 10_000) {
@@ -1166,7 +1302,7 @@ private class BloodParserImpl(private val b: PsiBuilder) {
                 }
                 at(T.LPAREN) -> parseParamList()
                 atIdent() -> wrapReference()
-                else -> advance()
+                else -> advanceOrString()
             }
         }
     }
@@ -1206,11 +1342,11 @@ private class BloodParserImpl(private val b: PsiBuilder) {
                 atContextual("type") || atKeyword("const") -> {
                     wrapContextualOrKeyword()
                     while (!eof() && !at(T.RBRACE) && !at(T.SEMICOLON) && !newlineBeforeCurrent()) {
-                        if (atIdent()) wrapReference() else advance()
+                        if (atIdent()) wrapReference() else advanceOrString()
                     }
                     if (at(T.SEMICOLON)) advance()
                 }
-                else -> advance()
+                else -> advanceOrString()
             }
         }
     }
@@ -1229,6 +1365,7 @@ private class BloodParserImpl(private val b: PsiBuilder) {
         advance() // {
         var guard = 0
         while (!eof() && guard++ < 1_000_000) {
+            if (at(T.STRING_INTERP_END)) break
             if (at(T.RBRACE)) {
                 advance()
                 break
@@ -1243,7 +1380,7 @@ private class BloodParserImpl(private val b: PsiBuilder) {
             } else {
                 scanExpr(Stop(newline = true, comma = false, brace = false, letElse = true, semicolon = true))
             }
-            if (b.currentOffset == before && !eof() && !at(T.RBRACE)) advance()
+            if (b.currentOffset == before && !eof() && !at(T.RBRACE)) advanceOrString()
         }
         m.done(T.BLOCK)
     }
@@ -1311,6 +1448,9 @@ private class BloodParserImpl(private val b: PsiBuilder) {
             val type = tt() ?: return
             val namedArgBlock = pendingNamedArgBlock
             pendingNamedArgBlock = false
+            // A STRING_INTERP_END closes the enclosing `${...}` hole; nested
+            // strings consume their own hole ends inside parseStringLiteral().
+            if (type === T.STRING_INTERP_END) return
             if (type === T.RBRACE && stop.rbrace) return
             if (type === T.RPAREN && stop.rparen) return
             if (type === T.RBRACKET && stop.rbracket) return
@@ -1335,6 +1475,12 @@ private class BloodParserImpl(private val b: PsiBuilder) {
             when {
                 type === T.LBRACE -> {
                     parseBraceInExpr(namedArgBlock)
+                    exprStart = false
+                    afterDot = false
+                    first = false
+                }
+                type === T.STRING_START -> {
+                    parseStringLiteral()
                     exprStart = false
                     afterDot = false
                     first = false
@@ -1459,7 +1605,10 @@ private class BloodParserImpl(private val b: PsiBuilder) {
      * (outside nested `()`/`[]`, where const expressions are allowed).
      */
     private fun isExpressionOnlyInTypeArgs(type: IElementType?): Boolean = when (type) {
-        T.INTEGER, T.FLOAT, T.CHAR, T.STRING, T.RAW_STRING, T.BLOCK_STRING, T.BYTE_STRING, T.C_STRING,
+        T.INTEGER, T.FLOAT, T.CHAR,
+        T.STRING_START, T.STRING_TEXT, T.STRING_ESCAPE, T.STRING_END,
+        T.STRING_INTERP_START, T.STRING_NAME_START, T.STRING_INTERP_END,
+        T.RAW_STRING, T.BYTE_STRING, T.C_STRING,
         T.AMPAMP, T.PIPE_PIPE, T.EQEQ, T.NEQ, T.EQ, T.QUESTION, T.QQ, T.DOLLAR,
         T.PLUS, T.MINUS, T.STAR, T.SLASH, T.PERCENT, T.AMP, T.PIPE, T.CARET, T.TILDE, T.BANG,
         T.SHL, T.LE, T.GE,
@@ -1496,6 +1645,13 @@ private class BloodParserImpl(private val b: PsiBuilder) {
         val limit = ltIndex + 2048
         while (k < limit) {
             val type = look(k) ?: return false
+            if (type === T.STRING_START) {
+                // A string inside a const-expression type argument is one opaque
+                // expression operand here; never inspect tokens inside its holes.
+                if (angleDepth > 0 && parenDepth == 0 && bracketDepth == 0) return false
+                k = skipStringLiteralAhead(k) ?: return false
+                continue
+            }
             when (type) {
                 T.LT -> angleDepth++
                 T.GT -> {
@@ -1555,6 +1711,11 @@ private class BloodParserImpl(private val b: PsiBuilder) {
         var guard = 0
         while (!eof() && guard++ < 200_000) {
             val type = tt() ?: return
+            if (type === T.STRING_INTERP_END) return
+            if (type === T.STRING_START) {
+                parseStringLiteral()
+                continue
+            }
             when (type) {
                 T.LT -> {
                     depth++
@@ -1594,7 +1755,7 @@ private class BloodParserImpl(private val b: PsiBuilder) {
                     advance()
                 }
                 T.LBRACE, T.RBRACE -> return
-                else -> advance()
+                else -> advanceOrString()
             }
         }
     }
@@ -1674,7 +1835,13 @@ private class BloodParserImpl(private val b: PsiBuilder) {
         var depth = 0
         var k = 0
         while (k < 8192) {
-            val type = if (k == 0) tt() else look(k)
+            val type = lookAt(k)
+            if (type === T.STRING_START) {
+                // Braces inside a literal or its interpolation holes do not match
+                // the host expression's `{`.
+                k = skipStringLiteralAhead(k) ?: return null
+                continue
+            }
             when (type) {
                 T.LBRACE -> depth++
                 T.RBRACE -> {
@@ -1701,6 +1868,7 @@ private class BloodParserImpl(private val b: PsiBuilder) {
         advance() // (
         var guard = 0
         while (!eof() && guard++ < 200_000) {
+            if (at(T.STRING_INTERP_END)) return
             if (at(T.RPAREN)) {
                 advance()
                 return
@@ -1725,6 +1893,7 @@ private class BloodParserImpl(private val b: PsiBuilder) {
         advance() // [
         var guard = 0
         while (!eof() && guard++ < 200_000) {
+            if (at(T.STRING_INTERP_END)) return
             if (at(T.RBRACKET)) {
                 advance()
                 return
@@ -1906,10 +2075,12 @@ private class BloodParserImpl(private val b: PsiBuilder) {
                 declareBinder()
                 advance() // =
                 scanExpr(Stop(newline = false, comma = true, brace = false, letElse = false, semicolon = false))
+            } else if (at(T.STRING_INTERP_END)) {
+                return
             } else {
-                advance()
+                advanceOrString()
             }
-            if (b.currentOffset == before && !at(T.RPAREN)) advance()
+            if (b.currentOffset == before && !at(T.RPAREN)) advanceOrString()
         }
     }
 
@@ -1936,6 +2107,7 @@ private class BloodParserImpl(private val b: PsiBuilder) {
         advance() // {
         var guard = 0
         while (!eof() && guard++ < 200_000) {
+            if (at(T.STRING_INTERP_END)) return
             if (at(T.RBRACE)) {
                 advance()
                 return
@@ -1965,7 +2137,7 @@ private class BloodParserImpl(private val b: PsiBuilder) {
             }
             arm.done(armType)
             if (at(T.COMMA)) advance()
-            if (b.currentOffset == before && !eof() && !at(T.RBRACE)) advance()
+            if (b.currentOffset == before && !eof() && !at(T.RBRACE)) advanceOrString()
         }
     }
 
@@ -2000,20 +2172,21 @@ private class BloodParserImpl(private val b: PsiBuilder) {
                         advance()
                         parsePatternUnit(bindingAllowed, matchLike, braceMode)
                     }
-                    else -> advance()
+                    else -> advanceOrString()
                 }
             }
             type === T.MINUS || type === T.PLUS -> {
                 advance()
                 parsePatternUnit(bindingAllowed, matchLike, braceMode)
             }
+            type === T.STRING_START -> parseStringLiteral()
             type === T.INTEGER || type === T.FLOAT || type === T.CHAR ||
-                type === T.STRING || type === T.RAW_STRING || type === T.BLOCK_STRING ||
-                type === T.BYTE_STRING || type === T.C_STRING -> advance()
+                type === T.RAW_STRING || type === T.BYTE_STRING || type === T.C_STRING -> advance()
             type === T.LPAREN -> {
                 advance() // (
                 var guard = 0
                 while (!eof() && !at(T.RPAREN) && guard++ < 100_000) {
+                    if (at(T.STRING_INTERP_END)) break
                     if (at(T.COMMA)) {
                         advance()
                         continue
@@ -2021,7 +2194,7 @@ private class BloodParserImpl(private val b: PsiBuilder) {
                     if (at(T.RBRACE)) break
                     val before = b.currentOffset
                     parsePattern(bindingAllowed, matchLike, BraceMode.Always)
-                    if (b.currentOffset == before && !at(T.RPAREN)) advance()
+                    if (b.currentOffset == before && !at(T.RPAREN)) advanceOrString()
                 }
                 if (at(T.RPAREN)) advance()
             }
@@ -2029,13 +2202,14 @@ private class BloodParserImpl(private val b: PsiBuilder) {
                 advance() // [
                 var guard = 0
                 while (!eof() && !at(T.RBRACKET) && guard++ < 10_000) {
+                    if (at(T.STRING_INTERP_END)) break
                     if (at(T.COMMA) || at(T.DOTDOT)) {
                         advance()
                         continue
                     }
                     val before = b.currentOffset
                     parsePattern(bindingAllowed, matchLike, BraceMode.Always)
-                    if (b.currentOffset == before && !at(T.RBRACKET)) advance()
+                    if (b.currentOffset == before && !at(T.RBRACKET)) advanceOrString()
                 }
                 if (at(T.RBRACKET)) advance()
             }
@@ -2053,7 +2227,7 @@ private class BloodParserImpl(private val b: PsiBuilder) {
             }
             type === T.IDENTIFIER -> parseIdentifierPattern(bindingAllowed, matchLike, braceMode)
             type === T.DOTDOT -> advance()
-            else -> advance()
+            else -> advanceOrString()
         }
     }
 
@@ -2099,6 +2273,7 @@ private class BloodParserImpl(private val b: PsiBuilder) {
                 advance() // (
                 var guard = 0
                 while (!eof() && !at(T.RPAREN) && guard++ < 100_000) {
+                    if (at(T.STRING_INTERP_END)) break
                     if (at(T.COMMA)) {
                         advance()
                         continue
@@ -2106,7 +2281,7 @@ private class BloodParserImpl(private val b: PsiBuilder) {
                     if (at(T.RBRACE)) break
                     val before = b.currentOffset
                     parsePattern(bindingAllowed, matchLike, BraceMode.Always)
-                    if (b.currentOffset == before && !at(T.RPAREN)) advance()
+                    if (b.currentOffset == before && !at(T.RPAREN)) advanceOrString()
                 }
                 if (at(T.RPAREN)) advance()
             }
@@ -2129,6 +2304,10 @@ private class BloodParserImpl(private val b: PsiBuilder) {
         var k = 1
         while (k < 4096) {
             val type = look(k) ?: return false
+            if (type === T.STRING_START) {
+                k = skipStringLiteralAhead(k) ?: return false
+                continue
+            }
             if (type === T.LBRACE) {
                 depth++
             } else if (type === T.RBRACE) {
@@ -2152,6 +2331,7 @@ private class BloodParserImpl(private val b: PsiBuilder) {
                 advance()
                 return
             }
+            if (at(T.STRING_INTERP_END)) return
             if (at(T.COMMA) || at(T.DOTDOT)) {
                 advance()
                 continue
@@ -2169,7 +2349,7 @@ private class BloodParserImpl(private val b: PsiBuilder) {
                 }
                 continue
             }
-            advance()
+            advanceOrString()
         }
     }
 
@@ -2203,6 +2383,11 @@ private class BloodParserImpl(private val b: PsiBuilder) {
         val limit = braceIndex + 20_000
         while (k < limit) {
             val type = look(k) ?: return false
+            if (type === T.STRING_START) {
+                // `=>` or braces inside a string/hole belong to the literal, not this brace.
+                k = skipStringLiteralAhead(k) ?: return false
+                continue
+            }
             when (type) {
                 T.LBRACE -> depth++
                 T.RBRACE -> {
@@ -2247,6 +2432,7 @@ private class BloodParserImpl(private val b: PsiBuilder) {
         advance() // {
         var guard = 0
         while (!eof() && guard++ < 200_000) {
+            if (at(T.STRING_INTERP_END)) break
             if (at(T.RBRACE)) {
                 advance()
                 break
@@ -2281,7 +2467,7 @@ private class BloodParserImpl(private val b: PsiBuilder) {
             }
             val before = b.currentOffset
             scanExpr(Stop(newline = false, comma = true, brace = false, letElse = false, semicolon = false))
-            if (b.currentOffset == before && !eof() && !at(T.RBRACE)) advance()
+            if (b.currentOffset == before && !eof() && !at(T.RBRACE)) advanceOrString()
         }
         m.done(T.STRUCT_LITERAL)
     }
@@ -2292,7 +2478,7 @@ private class BloodParserImpl(private val b: PsiBuilder) {
         var guard = 0
         while (!eof() && guard++ < 100_000) {
             val type = tt() ?: break
-            if (type === T.FAT_ARROW || type === T.RBRACE) break
+            if (type === T.FAT_ARROW || type === T.RBRACE || type === T.STRING_INTERP_END) break
             when {
                 type === T.LPAREN -> parseClosureBinderList()
                 type === T.ARROW -> {
@@ -2314,7 +2500,7 @@ private class BloodParserImpl(private val b: PsiBuilder) {
                     }
                 }
                 type === T.COMMA -> advance()
-                else -> advance()
+                else -> advanceOrString()
             }
         }
         if (at(T.FAT_ARROW)) {
@@ -2330,6 +2516,7 @@ private class BloodParserImpl(private val b: PsiBuilder) {
         advance() // (
         var guard = 0
         while (!eof() && guard++ < 10_000) {
+            if (at(T.STRING_INTERP_END)) return
             if (at(T.RPAREN)) {
                 advance()
                 return
@@ -2363,9 +2550,9 @@ private class BloodParserImpl(private val b: PsiBuilder) {
                         )
                     }
                 }
-                else -> advance()
+                else -> advanceOrString()
             }
-            if (b.currentOffset == before && !at(T.RPAREN)) advance()
+            if (b.currentOffset == before && !at(T.RPAREN)) advanceOrString()
         }
     }
 }

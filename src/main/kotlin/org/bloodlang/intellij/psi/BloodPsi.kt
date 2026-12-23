@@ -24,6 +24,8 @@ import com.intellij.util.IncorrectOperationException
 import org.bloodlang.intellij.BloodFileType
 import org.bloodlang.intellij.BloodLanguage
 import org.bloodlang.intellij.BloodTypes
+import org.bloodlang.intellij.resolve.BloodFieldLabels
+import org.bloodlang.intellij.resolve.BloodFieldReference
 import org.bloodlang.intellij.resolve.BloodReference
 import javax.swing.Icon
 
@@ -403,6 +405,40 @@ class BloodNamedElementImpl(node: ASTNode) : ASTWrapperPsiElement(node), PsiName
      */
     override fun getName(): String? = semanticName
 
+    /**
+     * Pattern shorthand fields (`Point { x }`) bind a local value and also name
+     * the matched field. The binder element keeps its declaration role; its
+     * primary reference points at the inferred field declaration.
+     */
+    private val patternFieldReference: BloodFieldReference? by lazy(LazyThreadSafetyMode.NONE) {
+        if (kind === BloodTypes.BINDER && BloodFieldLabels.isPatternShorthandBinder(this)) {
+            BloodFieldReference(this)
+        } else {
+            null
+        }
+    }
+
+    /** Explicit field labels directly inside a destructuring `PARAM` wrapper. */
+    private val containerLabelReferences: List<BloodFieldReference> by lazy(LazyThreadSafetyMode.NONE) {
+        if (kind === BloodTypes.PARAM) BloodFieldLabels.explicitLabelReferences(this) else emptyList()
+    }
+
+    override fun getReference(): PsiReference? {
+        patternFieldReference?.let { return it }
+        val labels = containerLabelReferences
+        return if (labels.size == 1) labels[0] else super.getReference()
+    }
+
+    override fun getReferences(): Array<PsiReference> {
+        val fieldRef = patternFieldReference
+        val labels = containerLabelReferences
+        if (fieldRef == null && labels.isEmpty()) return super.getReferences()
+        val result = ArrayList<PsiReference>(1 + labels.size)
+        if (fieldRef != null) result.add(fieldRef)
+        result.addAll(labels)
+        return result.toTypedArray()
+    }
+
     override fun setName(newName: String): PsiElement {
         val leaf = nameLeaf()
         if (leaf is LeafPsiElement) {
@@ -546,9 +582,23 @@ class BloodReferenceExprImpl(node: ASTNode) : ASTWrapperPsiElement(node) {
 
     private val bloodReference: BloodReference by lazy(LazyThreadSafetyMode.NONE) { BloodReference(this) }
 
+    /**
+     * Shorthand struct-literal and pattern fields (`Point { x }`) also name a
+     * field on the inferred owner type. The ordinary [bloodReference] stays the
+     * primary reference (so local/value resolution and rename keep working);
+     * the field label reference is exposed alongside it for field Find Usages
+     * and field rename.
+     */
+    private val fieldReference: BloodFieldReference? by lazy(LazyThreadSafetyMode.NONE) {
+        if (BloodFieldLabels.isShorthandReference(this)) BloodFieldReference(this) else null
+    }
+
     override fun getReference(): PsiReference = bloodReference
 
-    override fun getReferences(): Array<PsiReference> = arrayOf(bloodReference)
+    override fun getReferences(): Array<PsiReference> {
+        val fieldRef = fieldReference ?: return arrayOf(bloodReference)
+        return arrayOf(bloodReference, fieldRef)
+    }
 
     /** Semantic identifier text with `r#` stripped. */
     val identifierText: String
@@ -566,6 +616,29 @@ class BloodReferenceExprImpl(node: ASTNode) : ASTWrapperPsiElement(node) {
     }
 }
 
+/**
+ * PSI element for a struct literal or pattern container that exposes a
+ * [BloodFieldReference] for each explicit `field:` label direct child. The
+ * label identifier itself stays a plain leaf in the tree, so semantic
+ * inference and existing label consumers keep the same AST shape.
+ */
+class BloodFieldLabelContainerImpl(node: ASTNode) : ASTWrapperPsiElement(node) {
+
+    private val fieldReferences: List<BloodFieldReference> by lazy(LazyThreadSafetyMode.NONE) {
+        BloodFieldLabels.explicitLabelReferences(this)
+    }
+
+    override fun getReference(): PsiReference? {
+        val refs = fieldReferences
+        return if (refs.size == 1) refs[0] else super.getReference()
+    }
+
+    override fun getReferences(): Array<PsiReference> {
+        val refs = fieldReferences
+        return if (refs.isEmpty()) super.getReferences() else refs.toTypedArray()
+    }
+}
+
 /** Creates PSI elements for AST nodes produced by [org.bloodlang.intellij.parser.BloodParser]. */
 object BloodPsiCreator {
     private val NAMED_NODE_TYPES: Set<IElementType> = BloodTypes.NAMED_TYPES
@@ -578,9 +651,11 @@ object BloodPsiCreator {
         return when {
             // A destructuring parameter groups its pattern tokens without declaring
             // a single name; its binders are the named elements.
-            type === BloodTypes.PARAM && node.findChildByType(BloodTypes.NAME) == null -> ASTWrapperPsiElement(node)
+            type === BloodTypes.PARAM && node.findChildByType(BloodTypes.NAME) == null ->
+                BloodFieldLabelContainerImpl(node)
             type in NAMED_NODE_TYPES -> BloodNamedElementImpl(node)
             type === BloodTypes.REFERENCE_EXPR -> BloodReferenceExprImpl(node)
+            BloodFieldLabels.isFieldLabelContainerType(type) -> BloodFieldLabelContainerImpl(node)
             else -> ASTWrapperPsiElement(node)
         }
     }

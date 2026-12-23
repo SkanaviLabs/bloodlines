@@ -53,9 +53,13 @@ object BloodTextAttributes {
  * Lexer-driven syntax highlighter.
  *
  * Hard keywords, literals, comments, operators and brackets are highlighted
- * here. Contextual keywords (`pub`, `is`, `in`, `needs`, `trait`, ...) are
- * lexed as identifiers and highlighted by [BloodAnnotator] only where the
- * parser recognised them as keywords.
+ * here. String pieces (`STRING_START`, `STRING_TEXT`, `STRING_ESCAPE`,
+ * `STRING_END`, interpolation delimiters) use the string colour, while code
+ * tokens inside `${...}` holes use their ordinary token colours (so `$name`
+ * and `$n` identifiers, keywords, numbers and operators inside holes look
+ * like code). Contextual keywords (`pub`, `is`, `in`, `needs`, `trait`, ...)
+ * are lexed as identifiers and highlighted by [BloodAnnotator] only where the
+ * parser recognised them as keywords, including inside interpolation holes.
  */
 class BloodSyntaxHighlighter : SyntaxHighlighterBase() {
 
@@ -68,7 +72,9 @@ class BloodSyntaxHighlighter : SyntaxHighlighterBase() {
         T.DOC_COMMENT -> pack(BloodTextAttributes.DOC_COMMENT)
         T.INTEGER, T.FLOAT -> pack(BloodTextAttributes.NUMBER)
         T.PIN -> pack(BloodTextAttributes.PIN)
-        T.STRING, T.BLOCK_STRING, T.BYTE_STRING, T.C_STRING -> pack(BloodTextAttributes.STRING)
+        T.STRING_START, T.STRING_TEXT, T.STRING_ESCAPE, T.STRING_END,
+        T.STRING_INTERP_START, T.STRING_NAME_START, T.STRING_INTERP_END,
+        T.BYTE_STRING, T.C_STRING, T.STRING, T.BLOCK_STRING -> pack(BloodTextAttributes.STRING)
         T.RAW_STRING -> pack(BloodTextAttributes.RAW_STRING)
         T.CHAR -> pack(BloodTextAttributes.CHARACTER)
         T.LPAREN, T.RPAREN -> pack(BloodTextAttributes.PARENTHESES)

@@ -3,6 +3,7 @@ package org.bloodlang.intellij
 import com.intellij.psi.tree.IElementType
 import org.bloodlang.intellij.BloodTypes as T
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -50,6 +51,56 @@ class BloodLexerTest {
 
     private fun types(text: String): List<IElementType> =
         lex(text).filter { it.type !== T.WHITE_SPACE }.map { it.type }
+
+    private val STRING_PIECE_TYPES = setOf(
+        T.STRING_START, T.STRING_TEXT, T.STRING_ESCAPE, T.STRING_END,
+        T.STRING_INTERP_START, T.STRING_NAME_START, T.STRING_INTERP_END,
+    )
+
+    /** All string-structure tokens of [text] in order (holes' inner code excluded unless it is a nested string). */
+    private fun stringPieces(text: String): List<Pair<String, IElementType>> =
+        lex(text).filter { it.type in STRING_PIECE_TYPES }.map { it.text to it.type }
+
+    private fun assertStateBounded(tokens: List<Token>, label: String) {
+        for (token in tokens) {
+            assertTrue("$label: negative stateBefore ${token.stateBefore}", token.stateBefore >= 0)
+            assertTrue("$label: negative stateAfter ${token.stateAfter}", token.stateAfter >= 0)
+            assertTrue(
+                "$label: frame depth ${BloodLexer.frameDepth(token.stateAfter)} exceeds MAX_FRAMES",
+                BloodLexer.frameDepth(token.stateAfter) <= BloodLexer.MAX_FRAMES,
+            )
+        }
+    }
+
+    private fun assertCovers(text: String, tokens: List<Token>) {
+        var expected = 0
+        for (token in tokens) {
+            assertEquals("Gap/overlap before token '${token.text}'", expected, token.start)
+            assertTrue("Empty token ${token.type} at ${token.start}", token.end > token.start)
+            expected = token.end
+        }
+        assertEquals("Tokens must cover the whole input", text.length, expected)
+    }
+
+    /**
+     * The core incremental-lexer invariant: restarting with the state recorded
+     * before any token must reproduce the entire remaining token stream,
+     * including every state value and offset.
+     */
+    private fun assertRestartAtEveryToken(text: String) {
+        val all = lex(text)
+        assertCovers(text, all)
+        assertStateBounded(all, text)
+        for (i in all.indices) {
+            val token = all[i]
+            val restarted = lex(text, token.start, text.length, token.stateBefore)
+            assertEquals(
+                "Restart mismatch at token $i (${token.type} '${token.text}', stateBefore=${token.stateBefore})",
+                all.subList(i, all.size),
+                restarted,
+            )
+        }
+    }
 
     @Test
     fun testHardKeywordsAreKeywordTokens() {
@@ -147,64 +198,319 @@ class BloodLexerTest {
     }
 
     @Test
-    fun testOrdinaryStringsAndInterpolation() {
-        val simple = "\"hello\""
-        assertEquals(listOf(simple to T.STRING), significant(simple))
-
-        val interpolated = "\"hi \$name (\${n + 1}) \$\$\""
-        assertEquals(listOf(interpolated to T.STRING), significant(interpolated))
-
-        // A quote inside a ${...} hole does not terminate the outer string.
-        val nested = "\"\${x ?? \"anon\"} and \$y\""
-        assertEquals(listOf(nested to T.STRING), significant(nested))
-
-        // Holes may contain nested braces, comments and chars.
-        val complex = "\"a \${ match x { .A => '{', _ => \"}\" } } b\""
-        assertEquals(listOf(complex to T.STRING), significant(complex))
-
-        // Escaped quote does not terminate the string.
-        val escaped = "\"a \\\" b\" + c"
+    fun testOrdinaryStringTokenContract() {
         assertEquals(
-            listOf("\"a \\\" b\"" to T.STRING, "+" to T.PLUS, "c" to T.IDENTIFIER),
-            significant(escaped),
+            listOf("\"" to T.STRING_START, "hello" to T.STRING_TEXT, "\"" to T.STRING_END),
+            significant("\"hello\""),
+        )
+        // Empty strings emit no zero-length STRING_TEXT.
+        assertEquals(listOf("\"" to T.STRING_START, "\"" to T.STRING_END), significant("\"\""))
+
+        // Escaped quote is one STRING_ESCAPE and does not terminate the string.
+        assertEquals(
+            listOf(
+                "\"" to T.STRING_START,
+                "a " to T.STRING_TEXT,
+                "\\\"" to T.STRING_ESCAPE,
+                " b" to T.STRING_TEXT,
+                "\"" to T.STRING_END,
+                "+" to T.PLUS,
+                "c" to T.IDENTIFIER,
+            ),
+            significant("\"a \\\" b\" + c"),
+        )
+
+        // Escape forms stay opaque.
+        assertEquals(
+            listOf(
+                "\"" to T.STRING_START,
+                "\\n" to T.STRING_ESCAPE,
+                "\\x41" to T.STRING_ESCAPE,
+                "\\u{1F600}" to T.STRING_ESCAPE,
+                "\\\\" to T.STRING_ESCAPE,
+                "\"" to T.STRING_END,
+            ),
+            significant("\"\\n\\x41\\u{1F600}\\\\\""),
+        )
+        // Malformed escapes are tolerated as opaque STRING_ESCAPE tokens.
+        // `\$` is not an official escape, but it must never open a hole.
+        assertEquals(
+            listOf(
+                "\"" to T.STRING_START,
+                "\\$" to T.STRING_ESCAPE,
+                "name" to T.STRING_TEXT,
+                "\"" to T.STRING_END,
+            ),
+            significant("\"\\\$name\""),
+        )
+    }
+
+    @Test
+    fun testOrdinaryInterpolationHoles() {
+        // $name, ${expr} and $$ in one string.
+        assertEquals(
+            listOf(
+                "\"" to T.STRING_START,
+                "hi " to T.STRING_TEXT,
+                "\$" to T.STRING_NAME_START,
+                "name" to T.IDENTIFIER,
+                " (" to T.STRING_TEXT,
+                "\${" to T.STRING_INTERP_START,
+                "n" to T.IDENTIFIER,
+                "+" to T.PLUS,
+                "1" to T.INTEGER,
+                "}" to T.STRING_INTERP_END,
+                ") " to T.STRING_TEXT,
+                "\$\$" to T.STRING_ESCAPE,
+                "\"" to T.STRING_END,
+            ),
+            significant("\"hi \$name (\${n + 1}) \$\$\""),
+        )
+
+        // A bare name stops at the first non-word character: "$user.name" is user + ".name".
+        assertEquals(
+            listOf(
+                "\"" to T.STRING_START,
+                "\$" to T.STRING_NAME_START,
+                "user" to T.IDENTIFIER,
+                ".name" to T.STRING_TEXT,
+                "\"" to T.STRING_END,
+            ),
+            significant("\"\$user.name\""),
+        )
+
+        // $$ is a literal dollar: "$$name" is not a hole, and "$$${n}" is $$ then ${n}.
+        assertEquals(
+            listOf("\"" to T.STRING_START, "\$\$" to T.STRING_ESCAPE, "name" to T.STRING_TEXT, "\"" to T.STRING_END),
+            significant("\"\$\$name\""),
+        )
+        assertEquals(
+            listOf(
+                "\"" to T.STRING_START,
+                "\$\$" to T.STRING_ESCAPE,
+                "\${" to T.STRING_INTERP_START,
+                "n" to T.IDENTIFIER,
+                "}" to T.STRING_INTERP_END,
+                "\"" to T.STRING_END,
+            ),
+            significant("\"\$\$\${n}\""),
+        )
+
+        // $ before anything else is plain text.
+        assertEquals(listOf("\"" to T.STRING_START, "5\$" to T.STRING_TEXT, "\"" to T.STRING_END), significant("\"5\$\""))
+        assertEquals(listOf("\"" to T.STRING_START, "\$5" to T.STRING_TEXT, "\"" to T.STRING_END), significant("\"\$5\""))
+        assertEquals(listOf("\"" to T.STRING_START, "\$" to T.STRING_TEXT, "\"" to T.STRING_END), significant("\"\$\""))
+
+        // Keyword spellings after $ are lexed as one IDENTIFIER leaf (the parser decides validity).
+        assertEquals(
+            listOf("\"" to T.STRING_START, "\$" to T.STRING_NAME_START, "if" to T.IDENTIFIER, "\"" to T.STRING_END),
+            significant("\"\$if\""),
+        )
+        assertEquals(
+            listOf("\"" to T.STRING_START, "\$" to T.STRING_NAME_START, "self" to T.IDENTIFIER, "\"" to T.STRING_END),
+            significant("\"\$self\""),
+        )
+        // $r#type is $r then text "#type"; raw identifier leaves stay inside ${...}.
+        assertEquals(
+            listOf(
+                "\"" to T.STRING_START,
+                "\$" to T.STRING_NAME_START,
+                "r" to T.IDENTIFIER,
+                "#type" to T.STRING_TEXT,
+                "\"" to T.STRING_END,
+            ),
+            significant("\"\$r#type\""),
+        )
+
+        // Empty braced holes are structurally valid tokens.
+        assertEquals(
+            listOf("\"" to T.STRING_START, "\${" to T.STRING_INTERP_START, "}" to T.STRING_INTERP_END, "\"" to T.STRING_END),
+            significant("\"\${}\""),
+        )
+
+        // Adjacent holes create separate hole delimiters and no empty text token.
+        assertEquals(
+            listOf(
+                "\"" to T.STRING_START,
+                "\${" to T.STRING_INTERP_START, "x" to T.IDENTIFIER, "}" to T.STRING_INTERP_END,
+                "\${" to T.STRING_INTERP_START, "y" to T.IDENTIFIER, "}" to T.STRING_INTERP_END,
+                "\"" to T.STRING_END,
+            ),
+            significant("\"\${x}\${y}\""),
+        )
+    }
+
+    @Test
+    fun testInterpolationHolesNestStringsBracesAndChars() {
+        // A quote inside a ${...} hole opens a nested string and does not terminate the outer string.
+        assertEquals(
+            listOf(
+                "\"" to T.STRING_START,
+                "\${" to T.STRING_INTERP_START,
+                "x" to T.IDENTIFIER,
+                "??" to T.QQ,
+                "\"" to T.STRING_START,
+                "anon" to T.STRING_TEXT,
+                "\"" to T.STRING_END,
+                "}" to T.STRING_INTERP_END,
+                " and " to T.STRING_TEXT,
+                "\$" to T.STRING_NAME_START,
+                "y" to T.IDENTIFIER,
+                "\"" to T.STRING_END,
+            ),
+            significant("\"\${x ?? \"anon\"} and \$y\""),
+        )
+
+        // Holes contain nested braces, a char literal, a nested string and match syntax.
+        assertEquals(
+            listOf(
+                "\"" to T.STRING_START,
+                "a " to T.STRING_TEXT,
+                "\${" to T.STRING_INTERP_START,
+                "match" to T.KEYWORD,
+                "x" to T.IDENTIFIER,
+                "{" to T.LBRACE,
+                "." to T.DOT,
+                "A" to T.IDENTIFIER,
+                "=>" to T.FAT_ARROW,
+                "'{'" to T.CHAR,
+                "," to T.COMMA,
+                "_" to T.KEYWORD,
+                "=>" to T.FAT_ARROW,
+                "\"" to T.STRING_START,
+                "}" to T.STRING_TEXT,
+                "\"" to T.STRING_END,
+                "}" to T.RBRACE,
+                "}" to T.STRING_INTERP_END,
+                " b" to T.STRING_TEXT,
+                "\"" to T.STRING_END,
+            ),
+            significant("\"a \${ match x { .A => '{', _ => \"}\" } } b\""),
+        )
+
+        // A nested string inside a hole may itself contain a hole.
+        assertEquals(
+            listOf(
+                "\"" to T.STRING_START,
+                "\${" to T.STRING_INTERP_START,
+                "\"" to T.STRING_START,
+                "inner " to T.STRING_TEXT,
+                "\${" to T.STRING_INTERP_START,
+                "x" to T.IDENTIFIER,
+                "}" to T.STRING_INTERP_END,
+                "\"" to T.STRING_END,
+                "}" to T.STRING_INTERP_END,
+                "\"" to T.STRING_END,
+            ),
+            significant("\"\${\"inner \${x}\"}\""),
+        )
+
+        // A block string nested inside a hole; the hole continues after its closer.
+        assertEquals(
+            listOf(
+                "\"" to T.STRING_START,
+                "a " to T.STRING_TEXT,
+                "\${" to T.STRING_INTERP_START,
+                "\"\"\"" to T.STRING_START,
+                "\n" to T.STRING_TEXT,
+                "  inner\n" to T.STRING_TEXT,
+                "  " to T.STRING_TEXT,
+                "\$" to T.STRING_NAME_START,
+                "\n" to T.STRING_TEXT,
+                "  \"\"\"" to T.STRING_END,
+                "}" to T.STRING_INTERP_END,
+                " b" to T.STRING_TEXT,
+                "\"" to T.STRING_END,
+            ),
+            stringPieces("\"a \${\"\"\"\n  inner\n  \$x\n  \"\"\"} b\""),
+        )
+        assertTrue(
+            "The short hole inside the nested block string must still reference x",
+            lex("\"a \${\"\"\"\n  inner\n  \$x\n  \"\"\"} b\"").any { it.type === T.IDENTIFIER && it.text == "x" },
         )
     }
 
     @Test
     fun testMultilineOrdinaryStringsAndHoles() {
-        // Ordinary strings may contain literal raw newlines.
+        // Ordinary strings may contain literal raw newlines in STRING_TEXT.
         val text = "\"line one\nline two\"\nlet x = 1"
         val tokens = lex(text)
-        val string = tokens.first { it.type === T.STRING }
-        assertEquals("\"line one\nline two\"", string.text)
-        assertEquals(0, string.stateAfter)
-        assertTrue(tokens.any { it.type === T.KEYWORD && it.text == "let" })
-        assertTrue(tokens.any { it.type === T.INTEGER && it.text == "1" })
+        assertEquals(
+            listOf(
+                "\"" to T.STRING_START,
+                "line one\nline two" to T.STRING_TEXT,
+                "\"" to T.STRING_END,
+                "let" to T.KEYWORD,
+                "x" to T.IDENTIFIER,
+                "=" to T.EQ,
+                "1" to T.INTEGER,
+            ),
+            significant(text),
+        )
+        val startToken = tokens.first { it.type === T.STRING_START }
+        assertEquals(BloodLexer.FRAME_ORDINARY, BloodLexer.topFrame(startToken.stateAfter))
+        assertEquals(1, BloodLexer.frameDepth(startToken.stateAfter))
+        assertEquals(0, tokens.last().stateAfter)
+        assertTrue(tokens.none { it.type === T.BAD_CHARACTER })
 
         // An interpolation hole may span physical lines.
         val holeText = "\"start \${\n  x + 1\n} end\" + y"
-        val holeTokens = lex(holeText)
         assertEquals(
-            "\"start \${\n  x + 1\n} end\"",
-            holeTokens.first { it.type === T.STRING }.text,
+            listOf(
+                "\"" to T.STRING_START,
+                "start " to T.STRING_TEXT,
+                "\${" to T.STRING_INTERP_START,
+                "x" to T.IDENTIFIER,
+                "+" to T.PLUS,
+                "1" to T.INTEGER,
+                "}" to T.STRING_INTERP_END,
+                " end" to T.STRING_TEXT,
+                "\"" to T.STRING_END,
+                "+" to T.PLUS,
+                "y" to T.IDENTIFIER,
+            ),
+            significant(holeText),
         )
-        assertTrue(holeTokens.any { it.type === T.IDENTIFIER && it.text == "y" })
 
         // A nested ordinary string inside a hole may span lines too.
         val nestedText = "\"a \${ f(\"inner\nline\") } b\" + z"
-        val nestedTokens = lex(nestedText)
         assertEquals(
-            "\"a \${ f(\"inner\nline\") } b\"",
-            nestedTokens.first { it.type === T.STRING }.text,
+            listOf(
+                "\"" to T.STRING_START,
+                "a " to T.STRING_TEXT,
+                "\${" to T.STRING_INTERP_START,
+                "f" to T.IDENTIFIER,
+                "(" to T.LPAREN,
+                "\"" to T.STRING_START,
+                "inner\nline" to T.STRING_TEXT,
+                "\"" to T.STRING_END,
+                ")" to T.RPAREN,
+                "}" to T.STRING_INTERP_END,
+                " b" to T.STRING_TEXT,
+                "\"" to T.STRING_END,
+                "+" to T.PLUS,
+                "z" to T.IDENTIFIER,
+            ),
+            significant(nestedText),
         )
-        assertTrue(nestedTokens.any { it.type === T.IDENTIFIER && it.text == "z" })
 
-        // An unterminated ordinary string reaches EOF in one token with no pending state.
+        // An unterminated ordinary string reaches EOF and RETAINS its state so an
+        // incremental restart after later typing resumes inside the string.
         val unterminated = lex("\"oops\nno closing quote")
-        assertEquals(1, unterminated.count { it.type === T.STRING })
-        assertEquals("\"oops\nno closing quote", unterminated.first { it.type === T.STRING }.text)
-        assertEquals(0, unterminated.last().stateAfter)
+        assertEquals(2, unterminated.size)
+        assertEquals(T.STRING_START, unterminated[0].type)
+        assertEquals(T.STRING_TEXT, unterminated[1].type)
+        assertEquals("oops\nno closing quote", unterminated[1].text)
+        assertEquals(BloodLexer.FRAME_ORDINARY, BloodLexer.topFrame(unterminated.last().stateAfter))
+        assertEquals(1, BloodLexer.frameDepth(unterminated.last().stateAfter))
         assertTrue(unterminated.none { it.type === T.BAD_CHARACTER })
+
+        // Appending a closing quote and resuming from the retained state works.
+        val extended = "\"oops\nno closing quote\" + after"
+        val resumed = lex(extended, unterminated.last().start + unterminated.last().text.length, extended.length, unterminated.last().stateAfter)
+        assertEquals(T.STRING_END, resumed[0].type)
+        assertEquals("\"", resumed[0].text)
+        assertTrue(resumed.any { it.type === T.IDENTIFIER && it.text == "after" })
     }
 
     @Test
@@ -266,9 +572,18 @@ class BloodLexerTest {
         // `@#` without hash digits is not a pin: `@` then bad `#`.
         assertEquals(listOf("@" to T.AT, "#" to T.BAD_CHARACTER), significant("@#"))
 
-        // `$` inside a string is still interpolation content of one STRING token.
+        // `$` inside a string is interpolation structure, while `$` in code is DOLLAR.
         assertEquals(
-            listOf("\"hi \$x\"" to T.STRING, "+" to T.PLUS, "\$" to T.DOLLAR, "y" to T.IDENTIFIER),
+            listOf(
+                "\"" to T.STRING_START,
+                "hi " to T.STRING_TEXT,
+                "\$" to T.STRING_NAME_START,
+                "x" to T.IDENTIFIER,
+                "\"" to T.STRING_END,
+                "+" to T.PLUS,
+                "\$" to T.DOLLAR,
+                "y" to T.IDENTIFIER,
+            ),
             significant("\"hi \$x\" + \$y"),
         )
     }
@@ -313,18 +628,108 @@ class BloodLexerTest {
     }
 
     @Test
-    fun testInterpolationHoleSkipsNestedRawStrings() {
-        // A raw string inside `${...}` may contain quotes and braces; it must
-        // not end the hole or the outer string early.
-        val quoted = "\"hi \${f(r#\"a\"b\"#)} tail\""
-        assertEquals(listOf(quoted to T.STRING), significant(quoted))
-
-        val brace = "\"hi \${f(r#\"}\"#)} tail\""
-        assertEquals(listOf(brace to T.STRING), significant(brace))
-
+    fun testInterpolationHolesNestOpaqueStrings() {
+        // Raw strings inside ${...} may contain quotes and braces; they are one
+        // RAW_STRING token and never end the hole or the outer string early.
+        assertEquals(
+            listOf(
+                "\"" to T.STRING_START,
+                "hi " to T.STRING_TEXT,
+                "\${" to T.STRING_INTERP_START,
+                "f" to T.IDENTIFIER,
+                "(" to T.LPAREN,
+                "r#\"a\"b\"#" to T.RAW_STRING,
+                ")" to T.RPAREN,
+                "}" to T.STRING_INTERP_END,
+                " tail" to T.STRING_TEXT,
+                "\"" to T.STRING_END,
+            ),
+            significant("\"hi \${f(r#\"a\"b\"#)} tail\""),
+        )
+        assertEquals(
+            listOf(
+                "\"" to T.STRING_START,
+                "hi " to T.STRING_TEXT,
+                "\${" to T.STRING_INTERP_START,
+                "f" to T.IDENTIFIER,
+                "(" to T.LPAREN,
+                "r#\"}\"#" to T.RAW_STRING,
+                ")" to T.RPAREN,
+                "}" to T.STRING_INTERP_END,
+                " tail" to T.STRING_TEXT,
+                "\"" to T.STRING_END,
+            ),
+            significant("\"hi \${f(r#\"}\"#)} tail\""),
+        )
         // Raw identifiers inside a hole are not raw-string prefixes.
-        val rawIdent = "\"hi \${ r#type } tail\""
-        assertEquals(listOf(rawIdent to T.STRING), significant(rawIdent))
+        assertEquals(
+            listOf(
+                "\"" to T.STRING_START,
+                "hi " to T.STRING_TEXT,
+                "\${" to T.STRING_INTERP_START,
+                "r#type" to T.IDENTIFIER,
+                "}" to T.STRING_INTERP_END,
+                " tail" to T.STRING_TEXT,
+                "\"" to T.STRING_END,
+            ),
+            significant("\"hi \${ r#type } tail\""),
+        )
+
+        // Byte, C and raw strings inside holes are opaque: `$`, quote and `}` stay
+        // inside their token, and the hole closes only at the real closing brace.
+        for ((literal, type) in listOf(
+            "b\"\$x}\"" to T.BYTE_STRING,
+            "c\"\$x}\"" to T.C_STRING,
+            "r#\"\$x}\"#" to T.RAW_STRING,
+        )) {
+            val source = "\"\${${literal}} tail\""
+            assertEquals(
+                source,
+                listOf(
+                    "\"" to T.STRING_START,
+                    "\${" to T.STRING_INTERP_START,
+                    literal to type,
+                    "}" to T.STRING_INTERP_END,
+                    " tail" to T.STRING_TEXT,
+                    "\"" to T.STRING_END,
+                ),
+                significant(source),
+            )
+        }
+
+        // A multi-line raw string inside a hole keeps the hole frame alive and
+        // resumes code after its closing hash.
+        val multilineRawInHole = "\"before \${ f(r##\"first\nsecond } quote\nend\"##) } after\" + tail"
+        assertEquals(
+            listOf(
+                "\"" to T.STRING_START,
+                "before " to T.STRING_TEXT,
+                "\${" to T.STRING_INTERP_START,
+                "f" to T.IDENTIFIER,
+                "(" to T.LPAREN,
+                "r##\"first\n" to T.RAW_STRING,
+                "second } quote\n" to T.RAW_STRING,
+                "end\"##" to T.RAW_STRING,
+                ")" to T.RPAREN,
+                "}" to T.STRING_INTERP_END,
+                " after" to T.STRING_TEXT,
+                "\"" to T.STRING_END,
+                "+" to T.PLUS,
+                "tail" to T.IDENTIFIER,
+            ),
+            significant(multilineRawInHole),
+        )
+        // The raw chunks inside the hole keep the hole frame in their state.
+        val rawChunks = lex(multilineRawInHole).filter { it.type === T.RAW_STRING }
+        assertEquals(3, rawChunks.size)
+        assertEquals(BloodLexer.FRAME_HOLE, BloodLexer.topFrame(rawChunks[0].stateAfter))
+        assertEquals(2, BloodLexer.frameDepth(rawChunks[0].stateAfter))
+        assertEquals(2, BloodLexer.rawHashes(rawChunks[0].stateAfter))
+        assertEquals(rawChunks[0].stateAfter, rawChunks[1].stateBefore)
+        assertEquals(rawChunks[1].stateAfter, rawChunks[2].stateBefore)
+        assertTrue(BloodLexer.rawHashes(rawChunks[2].stateAfter) == -1)
+        assertEquals(BloodLexer.FRAME_HOLE, BloodLexer.topFrame(rawChunks[2].stateAfter))
+        assertRestartAtEveryToken(multilineRawInHole)
     }
 
     @Test
@@ -361,63 +766,207 @@ class BloodLexerTest {
         assertEquals("end\"##", chunks[2].text)
         assertEquals(text, chunks.joinToString("") { it.text })
 
-        val rawState = BloodLexer.RAW_STATE_BASE + 2
+        val rawState = chunks[0].stateAfter
+        assertEquals(2, BloodLexer.rawHashes(rawState))
+        assertEquals(0, BloodLexer.frameDepth(rawState))
         assertEquals(0, chunks[0].stateBefore)
         assertEquals(rawState, chunks[0].stateAfter)
         assertEquals(rawState, chunks[1].stateBefore)
         assertEquals(rawState, chunks[1].stateAfter)
         assertEquals(rawState, chunks[2].stateBefore)
         assertEquals(0, chunks[2].stateAfter)
+
+        // Zero-hash multi-line raw strings work the same way (rawHashes == 0).
+        val plainText = "r\"first\nsecond\"\nlet b = 2"
+        val plainChunks = lex(plainText).filter { it.type === T.RAW_STRING }
+        assertEquals(listOf("r\"first\n", "second\""), plainChunks.map { it.text })
+        assertEquals(0, BloodLexer.rawHashes(plainChunks[0].stateAfter))
+        assertEquals(0, plainChunks[1].stateAfter)
+        assertRestartAtEveryToken(plainText)
+        assertRestartAtEveryToken(text)
     }
 
     @Test
-    fun testBlockStringChunksStatesAndIndentedCloser() {
+    fun testBlockStringTokenContractAndIndentedCloser() {
         val text = "\"\"\"\nline one\nline two \$x\n\"\"\"\nlet b = 2"
         val tokens = lex(text)
-        val chunks = tokens.filter { it.type === T.BLOCK_STRING }
-        assertEquals(4, chunks.size)
-        assertEquals("\"\"\"\n", chunks[0].text)
-        assertEquals("line one\n", chunks[1].text)
-        assertEquals("line two \$x\n", chunks[2].text)
-        assertEquals("\"\"\"", chunks[3].text)
-        assertEquals(0, chunks[0].stateBefore)
-        assertEquals(BloodLexer.STATE_BLOCK_STRING, chunks[0].stateAfter)
-        assertEquals(BloodLexer.STATE_BLOCK_STRING, chunks[1].stateBefore)
-        assertEquals(BloodLexer.STATE_BLOCK_STRING, chunks[2].stateBefore)
-        assertEquals(BloodLexer.STATE_BLOCK_STRING, chunks[3].stateBefore)
-        assertEquals(0, chunks[3].stateAfter)
-        // Following tokens are normal code again.
-        assertTrue(types(text).contains(T.KEYWORD))
+        assertEquals(
+            listOf(
+                "\"\"\"" to T.STRING_START,
+                "\n" to T.STRING_TEXT,
+                "line one\n" to T.STRING_TEXT,
+                "line two " to T.STRING_TEXT,
+                "\$" to T.STRING_NAME_START,
+                "\n" to T.STRING_TEXT,
+                "\"\"\"" to T.STRING_END,
+            ),
+            stringPieces(text),
+        )
+        assertTrue(
+            "The \$name hole identifier must be an IDENTIFIER token",
+            tokens.any { it.type === T.IDENTIFIER && it.text == "x" },
+        )
+        val structural = tokens.filter { it.type !== T.WHITE_SPACE }
+        // `let b = 2` is code again after the block string closes.
+        assertEquals("let", structural[structural.size - 4].text)
+        assertEquals(T.KEYWORD, structural[structural.size - 4].type)
+        assertEquals(T.INTEGER, structural.last().type)
 
-        val indented = lex("\"\"\"\n  a\n  \"\"\"\nlet x = 1")
-        val indentedChunks = indented.filter { it.type === T.BLOCK_STRING }
-        assertEquals(listOf("\"\"\"\n", "  a\n", "  \"\"\""), indentedChunks.map { it.text })
-        assertEquals(0, indentedChunks.last().stateAfter)
+        var sawBlock = false
+        var sawHole = false
+        for (token in tokens) {
+            when (token.type) {
+                T.STRING_START -> {
+                    assertEquals(BloodLexer.FRAME_BLOCK, BloodLexer.topFrame(token.stateAfter))
+                    assertEquals(1, BloodLexer.frameDepth(token.stateAfter))
+                    sawBlock = true
+                }
+                T.STRING_INTERP_START, T.STRING_NAME_START -> sawHole = true
+                T.STRING_END -> assertEquals(0, token.stateAfter)
+                else -> {}
+            }
+            if (token.start < text.indexOf("\"\"\"\nlet")) {
+                // Every token while still inside the block literal stays in the block frame.
+                if (token.type == T.STRING_TEXT || token.type == T.IDENTIFIER) {
+                    assertEquals(
+                        "Token '${token.text}' should still have the block frame on top",
+                        BloodLexer.FRAME_BLOCK,
+                        BloodLexer.topFrame(token.stateAfter),
+                    )
+                }
+            }
+        }
+        assertTrue(sawBlock)
+        assertTrue(sawHole)
+        // The STRING_START frame is underneath the hole's frame while inside the hole.
+        val interpStart = tokens.first { it.type === T.STRING_NAME_START }
+        assertEquals(BloodLexer.FRAME_BLOCK, BloodLexer.topFrame(interpStart.stateAfter))
+
+        val indentedText = "\"\"\"\n  a\n  \"\"\"\nlet x = 1"
+        assertEquals(
+            listOf(
+                "\"\"\"" to T.STRING_START,
+                "\n" to T.STRING_TEXT,
+                "  a\n" to T.STRING_TEXT,
+                "  \"\"\"" to T.STRING_END,
+            ),
+            stringPieces(indentedText),
+        )
+        val indentedTokens = lex(indentedText)
+        assertEquals(0, indentedTokens.first { it.type === T.STRING_END }.stateAfter)
+        assertTrue(indentedTokens.any { it.type === T.KEYWORD && it.text == "let" })
     }
 
     @Test
     fun testBlockStringWithCrOnlyLineEndingsClosesAndRestarts() {
         val text = "\"\"\"\r  a\r  \"\"\"\rlet x = 1"
         val tokens = lex(text)
-        val chunks = tokens.filter { it.type === T.BLOCK_STRING }
-        assertEquals(listOf("\"\"\"\r", "  a\r", "  \"\"\""), chunks.map { it.text })
-        assertEquals(BloodLexer.STATE_BLOCK_STRING, chunks[1].stateBefore)
-        assertEquals(BloodLexer.STATE_BLOCK_STRING, chunks[1].stateAfter)
-        assertEquals(0, chunks.last().stateAfter)
+        assertEquals(
+            listOf(
+                "\"\"\"" to T.STRING_START,
+                "\r" to T.STRING_TEXT,
+                "  a\r" to T.STRING_TEXT,
+                "  \"\"\"" to T.STRING_END,
+            ),
+            stringPieces(text),
+        )
+        val endToken = tokens.first { it.type === T.STRING_END }
+        assertEquals(0, endToken.stateAfter)
+        assertEquals(BloodLexer.FRAME_BLOCK, BloodLexer.topFrame(endToken.stateBefore))
         assertTrue(tokens.any { it.type === T.KEYWORD && it.text == "let" })
-
-        // Restarting on the content line must still find the indented closer.
-        val chunk = chunks[1]
-        val restarted = lex(text, chunk.start, text.length, chunk.stateBefore)
-        assertEquals(chunks.subList(1, chunks.size).map { it.text }, restarted.filter { it.type === T.BLOCK_STRING }.map { it.text })
+        assertRestartAtEveryToken(text)
     }
 
     @Test
     fun testBlockStringDoesNotCloseMidLine() {
         // `"""` is only a closer at the start of a line (after optional indentation).
         val text = "\"\"\"\na \"\"\" b\n\"\"\""
-        val chunks = lex(text).filter { it.type === T.BLOCK_STRING }
-        assertEquals(listOf("\"\"\"\n", "a \"\"\" b\n", "\"\"\""), chunks.map { it.text })
+        assertEquals(
+            listOf(
+                "\"\"\"" to T.STRING_START,
+                "\n" to T.STRING_TEXT,
+                "a \"\"\" b\n" to T.STRING_TEXT,
+                "\"\"\"" to T.STRING_END,
+            ),
+            stringPieces(text),
+        )
+        assertRestartAtEveryToken(text)
+    }
+
+    @Test
+    fun testBlockStringHolesAndNestedStrings() {
+        // ${x} and $y holes inside block content.
+        val simple = "\"\"\"\n\${x}\n\$y\n\"\"\""
+        assertEquals(
+            listOf(
+                "\"\"\"" to T.STRING_START,
+                "\n" to T.STRING_TEXT,
+                "\${" to T.STRING_INTERP_START,
+                "}" to T.STRING_INTERP_END,
+                "\n" to T.STRING_TEXT,
+                "\$" to T.STRING_NAME_START,
+                "\n" to T.STRING_TEXT,
+                "\"\"\"" to T.STRING_END,
+            ),
+            stringPieces(simple),
+        )
+        assertTrue(lex(simple).any { it.type === T.IDENTIFIER && it.text == "x" })
+        assertTrue(lex(simple).any { it.type === T.IDENTIFIER && it.text == "y" })
+
+        // A hole in a block string may span lines and contain a nested string.
+        val complex = "\"\"\"\n\${ \"inner \${x}\" }\n\"\"\""
+        assertEquals(
+            listOf(
+                "\"\"\"" to T.STRING_START,
+                "\n" to T.STRING_TEXT,
+                "\${" to T.STRING_INTERP_START,
+                "\"" to T.STRING_START,
+                "inner " to T.STRING_TEXT,
+                "\${" to T.STRING_INTERP_START,
+                "}" to T.STRING_INTERP_END,
+                "\"" to T.STRING_END,
+                "}" to T.STRING_INTERP_END,
+                "\n" to T.STRING_TEXT,
+                "\"\"\"" to T.STRING_END,
+            ),
+            stringPieces(complex),
+        )
+        assertTrue(lex(complex).any { it.type === T.IDENTIFIER && it.text == "x" })
+
+        val multilineHole = "\"\"\"\n\${\n  x + 1\n}\n\"\"\"\nlet after = 2"
+        // Whitespace and hole code inside the block are code tokens; the string
+        // pieces around them remain block pieces.
+        assertEquals(
+            listOf(
+                "\"\"\"" to T.STRING_START,
+                "\n" to T.STRING_TEXT,
+                "\${" to T.STRING_INTERP_START,
+                "}" to T.STRING_INTERP_END,
+                "\n" to T.STRING_TEXT,
+                "\"\"\"" to T.STRING_END,
+            ),
+            stringPieces(multilineHole),
+        )
+        assertEquals(
+            listOf(
+                "\"\"\"" to T.STRING_START,
+                "\n" to T.STRING_TEXT,
+                "\${" to T.STRING_INTERP_START,
+                "x" to T.IDENTIFIER,
+                "+" to T.PLUS,
+                "1" to T.INTEGER,
+                "}" to T.STRING_INTERP_END,
+                "\n" to T.STRING_TEXT,
+                "\"\"\"" to T.STRING_END,
+                "let" to T.KEYWORD,
+                "after" to T.IDENTIFIER,
+                "=" to T.EQ,
+                "2" to T.INTEGER,
+            ),
+            significant(multilineHole),
+        )
+        assertTrue(lex(multilineHole).any { it.type === T.KEYWORD && it.text == "let" })
+        assertRestartAtEveryToken(multilineHole)
     }
 
     @Test
@@ -539,43 +1088,48 @@ class BloodLexerTest {
         val rawIndex = all.indexOfFirst { it.type === T.RAW_STRING && it.text.startsWith("second") }
         assertTrue("expected a raw-string continuation chunk", rawIndex > 0)
         val restartToken = all[rawIndex]
-        assertEquals(BloodLexer.RAW_STATE_BASE + 2, restartToken.stateBefore)
+        assertEquals(2, BloodLexer.rawHashes(restartToken.stateBefore))
         assertTrue(restartToken.start > 0)
 
         val restarted = lex(text, restartToken.start, text.length, restartToken.stateBefore)
         assertEquals(all.subList(rawIndex, all.size), restarted)
+        assertRestartAtEveryToken(text)
     }
 
     @Test
     fun testRestartInsideBlockString() {
         val text = "let s = \"\"\"\nline one\nline two \$x\n\"\"\"\nlet b = 2\n"
         val all = lex(text)
-        val chunkIndex = all.indexOfFirst { it.type === T.BLOCK_STRING && it.text.startsWith("line two") }
-        assertTrue("expected a block-string continuation chunk", chunkIndex > 0)
+        val chunkIndex = all.indexOfFirst { it.type === T.STRING_TEXT && it.text.startsWith("line two") }
+        assertTrue("expected a block-string content token", chunkIndex > 0)
         val restartToken = all[chunkIndex]
-        assertEquals(BloodLexer.STATE_BLOCK_STRING, restartToken.stateBefore)
+        assertEquals(BloodLexer.FRAME_BLOCK, BloodLexer.topFrame(restartToken.stateBefore))
+        assertEquals(1, BloodLexer.frameDepth(restartToken.stateBefore))
 
         val restarted = lex(text, restartToken.start, text.length, restartToken.stateBefore)
         assertEquals(all.subList(chunkIndex, all.size), restarted)
         // The restart must close the block string and return to normal code.
         assertTrue(
             "Expected `let b = 2` to be lexed as normal code after the block string",
-            restarted.any { it.type === T.KEYWORD && it.text == "let" && it.start > text.indexOf("\"\"\"\nlet") },
+            restarted.any { it.type === T.KEYWORD && it.text == "let" && it.start > text.indexOf("line two") },
         )
         assertEquals(T.INTEGER, restarted.last { it.type !== T.WHITE_SPACE }.type)
         assertEquals(0, restarted.last().stateAfter)
+        assertRestartAtEveryToken(text)
     }
 
     @Test
     fun testRestartInMiddleOfLineInsideRawString() {
         // A restart that lands in the middle of a string line still consumes to the
         // end of that line and stays inside the string.
+        val prefixState = lex("r#\"first\n").last().stateAfter
+        assertEquals(1, BloodLexer.rawHashes(prefixState))
         val text = "r#\"first\nsecond \"quoted\" line\nend\"#\nlet b = 2"
         val mid = text.indexOf("quoted")
-        val tokens = lex(text, mid, text.length, BloodLexer.RAW_STATE_BASE + 1)
+        val tokens = lex(text, mid, text.length, prefixState)
         assertEquals(T.RAW_STRING, tokens[0].type)
         assertEquals("quoted\" line\n", tokens[0].text)
-        assertEquals(BloodLexer.RAW_STATE_BASE + 1, tokens[0].stateAfter)
+        assertEquals(1, BloodLexer.rawHashes(tokens[0].stateAfter))
         val lastRaw = tokens.first { it.text == "end\"#" }
         assertEquals(0, lastRaw.stateAfter)
         assertTrue(tokens.any { it.type === T.KEYWORD && it.text == "let" })
@@ -586,12 +1140,166 @@ class BloodLexerTest {
         val raw = lex("r#\"oops\nno close")
         val rawChunks = raw.filter { it.type === T.RAW_STRING }
         assertEquals(listOf("r#\"oops\n", "no close"), rawChunks.map { it.text })
-        assertEquals(BloodLexer.RAW_STATE_BASE + 1, rawChunks.last().stateAfter)
+        assertEquals(1, BloodLexer.rawHashes(rawChunks.last().stateAfter))
 
         val block = lex("\"\"\"\nno close")
-        val blockChunks = block.filter { it.type === T.BLOCK_STRING }
-        assertEquals(listOf("\"\"\"\n", "no close"), blockChunks.map { it.text })
-        assertEquals(BloodLexer.STATE_BLOCK_STRING, blockChunks.last().stateAfter)
+        assertEquals(
+            listOf(
+                "\"\"\"" to T.STRING_START,
+                "\n" to T.STRING_TEXT,
+                "no close" to T.STRING_TEXT,
+            ),
+            stringPieces("\"\"\"\nno close"),
+        )
+        val blockLast = block.last()
+        assertEquals(BloodLexer.FRAME_BLOCK, BloodLexer.topFrame(blockLast.stateAfter))
+        assertEquals(1, BloodLexer.frameDepth(blockLast.stateAfter))
+        assertRestartAtEveryToken("r#\"oops\nno close")
+        assertRestartAtEveryToken("\"\"\"\nno close")
+    }
+
+    @Test
+    fun testPendingNameStateAndRestart() {
+        val text = "\"\$name and \$x\""
+        val tokens = lex(text).filter { it.type !== T.WHITE_SPACE }
+        val nameStart = tokens.first { it.type === T.STRING_NAME_START && it.text == "\$" }
+        assertTrue(BloodLexer.hasPendingName(nameStart.stateAfter))
+        val name = tokens[tokens.indexOf(nameStart) + 1]
+        assertEquals(T.IDENTIFIER, name.type)
+        assertEquals("name", name.text)
+        assertTrue(BloodLexer.hasPendingName(name.stateBefore))
+        assertFalse(BloodLexer.hasPendingName(name.stateAfter))
+        // Restarting immediately after the `$` token must produce the identifier.
+        val restarted = lex(text, name.start, text.length, nameStart.stateAfter)
+        assertEquals(T.IDENTIFIER, restarted[0].type)
+        assertEquals("name", restarted[0].text)
+        assertRestartAtEveryToken(text)
+    }
+
+    @Test
+    fun testRestartAtEveryTokenAcrossStringCorpus() {
+        val corpus = listOf(
+            "let s = \"hi \$name (\${n + 1}) \$\$ \\n \\u{1F600} \\x41 end\" + tail",
+            "\"\${x ?? \"anon\"} and \$y\"",
+            "\"\${}\${x}\${y}\"",
+            "\"a \${ match x { .A => '{', _ => \"}\" } } b\"",
+            "\"a \${ \"inner \${x}\" } b\"",
+            "\"a \${ \"\"\"\n  inner\n  \$x\n  \"\"\" } b\"",
+            "\"before \${ f(r##\"first\nsecond } quote\nend\"##) } after\" + tail",
+            "\"\${ f(r\"first\nsecond}\nstill in raw\") } tail\"",
+            "\"hi \${f(r#\"a\"b\"#, b\"}\", c\"}\")} tail\"",
+            "\"\"\"\nline one\nline two \$x\n\${ match y {\n  .A => \"}\"\n  _ => \"{\"\n} }\n  \"\"\"\nlet b = 2",
+            "\"oops\nno closing quote",
+            "\"a \${x",
+            "\"a \${ f(\"inner\nline",
+            "\"\"\"\nno close",
+            "r#\"oops\nno close",
+            "\"a \${\"\"\"\n  inner\n  \"\"\"} b\"",
+            "let a = \"\$x\"\nlet b = \"\$\${y}\"\nlet c = r#\"\$x}\"#\nlet d = b\"\$x\"\nlet e = c\"\$x\"",
+        )
+        for (text in corpus) {
+            assertRestartAtEveryToken(text)
+        }
+    }
+
+    @Test
+    fun testBoundedNestingAndBraceOverflow() {
+        // Frames available to nested braces inside one `${...}`: MAX_FRAMES - 2
+        // (one ordinary-string frame + one HOLE_EXPR frame).
+        val maxBraces = BloodLexer.MAX_FRAMES - 2
+        val fits = "\"\${" + "{".repeat(maxBraces) + "1" + "}".repeat(maxBraces) + "}\""
+        val fitTokens = lex(fits)
+        assertTrue("Within the frame budget there must be no bad characters", fitTokens.none { it.type === T.BAD_CHARACTER })
+        assertStateBounded(fitTokens, "fits")
+        assertCovers(fits, fitTokens)
+        assertEquals(0, fitTokens.last().stateAfter)
+        assertEquals(BloodLexer.MAX_FRAMES, fitTokens.maxOf { BloodLexer.frameDepth(it.stateAfter) })
+        assertRestartAtEveryToken(fits)
+
+        val overflowBraces = 20
+        val over = "\"\${" + "{".repeat(overflowBraces) + "1" + "}".repeat(overflowBraces) + "}\""
+        val overTokens = lex(over)
+        assertCovers(over, overTokens)
+        assertStateBounded(overTokens, "brace overflow")
+        assertTrue(
+            "Excess braces past MAX_FRAMES must degrade to BAD_CHARACTER (never grow state)",
+            overTokens.count { it.type === T.BAD_CHARACTER } == overflowBraces - maxBraces,
+        )
+        assertTrue(overTokens.any { it.type === T.INTEGER && it.text == "1" })
+        assertRestartAtEveryToken(over)
+
+        // Deeply nested host strings/holes also stay bounded and make progress.
+        var nested = "\"x\""
+        repeat(BloodLexer.MAX_FRAMES + 2) { nested = "\"\${ $nested }\"" }
+        val nestedTokens = lex(nested)
+        assertCovers(nested, nestedTokens)
+        assertStateBounded(nestedTokens, "string nesting overflow")
+        assertTrue(nestedTokens.any { it.type === T.BAD_CHARACTER })
+        assertRestartAtEveryToken(nested)
+    }
+
+    @Test
+    fun testRawHashBoundaryAndOpaqueFallback() {
+        // The largest hash count kept in the state (MAX_RAW_HASHES = 62) still uses line chunks.
+        val maxHashes = BloodLexer.MAX_RAW_HASHES
+        val hashes = "#".repeat(maxHashes)
+        val atCap = "r$hashes\"first\nsecond\"$hashes"
+        val atCapTokens = lex(atCap).filter { it.type === T.RAW_STRING }
+        assertEquals(2, atCapTokens.size)
+        assertEquals(maxHashes, BloodLexer.rawHashes(atCapTokens[0].stateAfter))
+        assertEquals(0, atCapTokens[1].stateAfter)
+        assertEquals(atCap, atCapTokens.joinToString("") { it.text })
+
+        // One more hash exceeds the 6-bit raw field: emit one opaque token,
+        // without persistent raw state, covering the whole literal.
+        val overHashes = "#".repeat(maxHashes + 1)
+        val over = "r$overHashes\"first\nsecond\"$overHashes\nlet after = 1"
+        val overTokens = lex(over)
+        val rawToken = overTokens.first { it.type === T.RAW_STRING }
+        assertEquals("r$overHashes\"first\nsecond\"$overHashes", rawToken.text)
+        assertEquals(-1, BloodLexer.rawHashes(rawToken.stateAfter))
+        assertEquals(0, rawToken.stateAfter)
+        assertTrue(overTokens.any { it.type === T.KEYWORD && it.text == "let" })
+        assertCovers(over, overTokens)
+        assertStateBounded(overTokens, "raw hash overflow")
+        assertRestartAtEveryToken(over)
+    }
+
+    @Test
+    fun testNonInterpolatingStringsInsideHolesAndContexts() {
+        // Raw/byte/C strings never emit interpolation tokens anywhere.
+        for (source in listOf(
+            "r\"raw \\n \$notinterp\"",
+            "r#\"raw \"quoted\" \$notinterp\"#",
+            "r##\"a \"# b \$notinterp\"##",
+            "b\"AB\\x00\\n\$x\"",
+            "c\"hi \$x\"",
+        )) {
+            val tokens = lex(source)
+            assertEquals(1, tokens.size)
+            assertTrue(
+                "Expected a single non-interpolated literal for $source, got ${tokens.map { it.type }}",
+                tokens[0].type === T.RAW_STRING || tokens[0].type === T.BYTE_STRING || tokens[0].type === T.C_STRING,
+            )
+            assertTrue(tokens.none { it.type in STRING_PIECE_TYPES && it.type !== T.STRING_START })
+            assertEquals(0, tokens[0].stateAfter)
+        }
+
+        // `$` in code stays DOLLAR; inside strings it is structured.
+        assertEquals(
+            listOf("\$" to T.DOLLAR, "x" to T.IDENTIFIER),
+            significant("\$x"),
+        )
+    }
+
+    @Test
+    fun testBareCrInOrdinaryAndNestedStrings() {
+        val text = "\"a\rb\""
+        assertEquals(
+            listOf("\"" to T.STRING_START, "a\rb" to T.STRING_TEXT, "\"" to T.STRING_END),
+            significant(text),
+        )
+        assertRestartAtEveryToken(text)
     }
 
     @Test

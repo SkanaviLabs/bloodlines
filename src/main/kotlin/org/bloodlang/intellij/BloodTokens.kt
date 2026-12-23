@@ -37,14 +37,47 @@ object BloodTypes {
     @JvmField val FLOAT = BloodTokenType("FLOAT")
     @JvmField val CHAR = BloodTokenType("CHAR")
 
-    /** Ordinary `"..."` string (may contain literal newlines and `$name` / `${expr}` interpolation). */
+    /**
+     * Legacy opaque ordinary-string token. [BloodLexer] no longer emits it:
+     * ordinary strings are `STRING_START`, `STRING_TEXT`, `STRING_ESCAPE`,
+     * `STRING_INTERP_START` / `STRING_NAME_START` / `STRING_INTERP_END` and
+     * `STRING_END` pieces. Kept as a compatibility token type for unchanged
+     * parser/highlighter code during incremental migration.
+     */
+    @Deprecated("BloodLexer now emits STRING_START/STRING_TEXT/STRING_ESCAPE/STRING_END and interpolation tokens")
     @JvmField val STRING = BloodTokenType("STRING")
 
     /** Raw string `r"..."` or `r#"..."#` (verbatim, no escapes or interpolation; may span lines). */
     @JvmField val RAW_STRING = BloodTokenType("RAW_STRING")
 
-    /** Block string `""" ... """` (multi-line, may span lines; emitted in one token per line). */
+    /**
+     * Legacy opaque block-string token. [BloodLexer] no longer emits it:
+     * block strings use the same `STRING_START`/`STRING_TEXT`/.../`STRING_END`
+     * pieces as ordinary strings. Kept as a compatibility token type.
+     */
+    @Deprecated("BloodLexer now emits STRING_START/STRING_TEXT/STRING_ESCAPE/STRING_END and interpolation tokens")
     @JvmField val BLOCK_STRING = BloodTokenType("BLOCK_STRING")
+
+    /** Opening delimiter: `"` for an ordinary string, `"""` for a block string. */
+    @JvmField val STRING_START = BloodTokenType("STRING_START")
+
+    /** Literal string text with no active escape or interpolation marker; may contain newlines. */
+    @JvmField val STRING_TEXT = BloodTokenType("STRING_TEXT")
+
+    /** One escape sequence (`\n`, `\"`, `\xNN`, `\u{...}`) or the literal-dollar escape `$$`. */
+    @JvmField val STRING_ESCAPE = BloodTokenType("STRING_ESCAPE")
+
+    /** Closing delimiter: `"` for ordinary strings, indentation + `"""` for block strings. */
+    @JvmField val STRING_END = BloodTokenType("STRING_END")
+
+    /** `${` opening a braced interpolation expression hole inside an ordinary/block string. */
+    @JvmField val STRING_INTERP_START = BloodTokenType("STRING_INTERP_START")
+
+    /** `$` of a `$name` short interpolation hole; the following token is the IDENTIFIER leaf. */
+    @JvmField val STRING_NAME_START = BloodTokenType("STRING_NAME_START")
+
+    /** `}` closing the innermost `${...}` interpolation hole. */
+    @JvmField val STRING_INTERP_END = BloodTokenType("STRING_INTERP_END")
 
     /** Byte string `b"..."` (no interpolation). */
     @JvmField val BYTE_STRING = BloodTokenType("BYTE_STRING")
@@ -55,7 +88,7 @@ object BloodTypes {
     /** Hash pin `@#<hex digits>`: references a definition at an exact content hash. */
     @JvmField val PIN = BloodTokenType("PIN")
 
-    /** `$`: quote splice / typed-hole marker (a single character; `$name` is DOLLAR + IDENTIFIER). */
+    /** `$`: quote splice / typed-hole marker outside strings (a single character; inside strings use the STRING_* tokens). */
     @JvmField val DOLLAR = BloodTokenType("DOLLAR")
 
     @JvmField val LPAREN = BloodTokenType("LPAREN")
@@ -132,6 +165,12 @@ object BloodTypes {
 
     /** The declared name leaf inside a named element. */
     @JvmField val NAME = BloodElementType("NAME")
+
+    /** One interpolated ordinary/block string literal (`STRING_START` ... `STRING_END`). */
+    @JvmField val STRING_LITERAL = BloodElementType("STRING_LITERAL")
+
+    /** One interpolation hole: `$` + name reference, or `${` + expression + `}`. */
+    @JvmField val STRING_HOLE = BloodElementType("STRING_HOLE")
 
     /** An identifier usage; owns a [org.bloodlang.intellij.resolve.BloodReference]. */
     @JvmField val REFERENCE_EXPR = BloodElementType("REFERENCE_EXPR")
@@ -218,8 +257,24 @@ object BloodTypes {
     @JvmField val IDENTIFIER_SET: TokenSet = TokenSet.create(IDENTIFIER)
     @JvmField val COMMENT_SET: TokenSet = TokenSet.create(LINE_COMMENT, DOC_COMMENT, SHEBANG)
     @JvmField val WHITESPACE_SET: TokenSet = TokenSet.create(WHITE_SPACE)
-    @JvmField val STRING_LITERAL_SET: TokenSet = TokenSet.create(STRING, RAW_STRING, BLOCK_STRING, BYTE_STRING, C_STRING, CHAR)
-    @JvmField val LITERAL_SET: TokenSet = TokenSet.create(STRING, RAW_STRING, BLOCK_STRING, BYTE_STRING, C_STRING, CHAR, INTEGER, FLOAT)
+    /**
+     * All lexical pieces of string literals. Interpolation-hole code tokens
+     * (`IDENTIFIER`, keywords, operators, ...) are deliberately NOT in this set
+     * so word scanners and references treat them as code, not literal text.
+     */
+    @JvmField val STRING_LITERAL_SET: TokenSet = TokenSet.create(
+        STRING_START, STRING_TEXT, STRING_ESCAPE, STRING_END,
+        STRING_INTERP_START, STRING_NAME_START, STRING_INTERP_END,
+        RAW_STRING, BYTE_STRING, C_STRING, CHAR,
+        // Legacy token types are never emitted by the current lexer; kept in
+        // the set until unchanged parser/highlighter code is migrated.
+        STRING, BLOCK_STRING,
+    )
+    @JvmField val LITERAL_SET: TokenSet = TokenSet.create(
+        STRING_START, STRING_TEXT, STRING_ESCAPE, STRING_END,
+        STRING_INTERP_START, STRING_NAME_START, STRING_INTERP_END,
+        RAW_STRING, BYTE_STRING, C_STRING, CHAR, INTEGER, FLOAT, STRING, BLOCK_STRING,
+    )
 
     /** Top-level declarations that are named, renameable elements. */
     @JvmField val TOP_LEVEL_NAMED_TYPES: Set<IElementType> = setOf(

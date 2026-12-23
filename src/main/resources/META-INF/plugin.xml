@@ -1,0 +1,88 @@
+<!--
+  Plugin descriptor for Blood Language Support.
+  See https://plugins.jetbrains.com/docs/intellij/plugin-configuration-file.html
+-->
+<idea-plugin>
+    <id>org.bloodlang.blood</id>
+    <name>Blood Language Support</name>
+    <vendor url="https://blood-lang.org/">Blood Language Community</vendor>
+
+    <description><![CDATA[
+        <p>Native IntelliJ IDEA support for the <a href="https://blood-lang.org/">Blood</a> programming
+        language (<code>.blood</code> source files, <code>package.blood</code> and
+        <code>workspace.blood</code> manifests).</p>
+        <ul>
+            <li><b>Syntax highlighting</b> for reserved keywords, contextual keywords in their keyword
+                positions, doc and line comments, numbers, characters, ordinary/interpolated/raw/block/byte/C
+                strings (including literal newlines in ordinary/byte/C strings), <code>$</code> splice
+                tokens, <code>@#hex</code> pins, ellipsis, tuple numeric member indexes, attributes, raw
+                identifiers, operators and brackets, plus a Blood colour settings page.</li>
+            <li><b>Go to declaration</b> for top-level declarations (functions, structs, enums, constants,
+                type aliases, traits, services, layers, bundles), function parameters, type parameters,
+                <code>let</code>/<code>for</code>/<code>loop</code> binders, match/catch/closure pattern binders
+                and <code>if</code>/<code>while ... is</code> binders, with nested block shadowing, the
+                <code>let x = x + 1</code> right-hand-side rule, companion names (<code>Line.total</code>,
+                <code>shop.Line.total</code>, <code>Greeter.Plain</code>) and cross-file resolution inside
+                the same namespace (including raw top-level identifiers).</li>
+            <li><b>Find Usages</b> and <b>Rename</b> refactoring for ordinary free functions, top-level
+                declarations and local binders, with Blood-specific identifier validation and a
+                line-commenter for Ctrl+/. Companions are deliberately excluded for safety (see below).</li>
+        </ul>
+        <p>The plugin is self-contained: it does not need the <code>blood</code> compiler or a language server.
+        It is a lightweight, tolerant parser without type inference; member accesses on values
+        (<code>value.field</code>, <code>value.method()</code>), struct field names and unqualified enum
+        variants are intentionally left unresolved, and bare <code>total</code>/<code>shop.total</code> do
+        not resolve to <code>shop.Line.total</code>. Companions are navigable through qualified
+        <code>Type.name</code> or namespace-qualified paths, but are deliberately excluded from Find Usages
+        and all rename entry points because value-receiver calls such as <code>line.price()</code> are
+        unresolved; fields, enum variants and trait/service operations are likewise not offered for rename
+        so that a rename can never leave references behind.</p>
+    ]]></description>
+
+    <depends>com.intellij.modules.platform</depends>
+
+    <extensions defaultExtensionNs="com.intellij">
+        <fileType
+            name="Blood"
+            implementationClass="org.bloodlang.intellij.BloodFileType"
+            fieldName="INSTANCE"
+            language="Blood"
+            extensions="blood"/>
+
+        <lang.parserDefinition
+            language="Blood"
+            implementationClass="org.bloodlang.intellij.parser.BloodParserDefinition"/>
+
+        <lang.syntaxHighlighterFactory
+            language="Blood"
+            implementationClass="org.bloodlang.intellij.highlighting.BloodSyntaxHighlighterFactory"/>
+
+        <!-- Since-build 263 uses the new `colorSettings` extension point. -->
+        <colorSettings
+            implementation="org.bloodlang.intellij.highlighting.BloodColorSettingsPage"
+            displayName="Blood"/>
+
+        <annotator
+            language="Blood"
+            implementationClass="org.bloodlang.intellij.highlighting.BloodAnnotator"/>
+
+        <lang.findUsagesProvider
+            language="Blood"
+            implementationClass="org.bloodlang.intellij.findusages.BloodFindUsagesProvider"/>
+
+        <lang.namesValidator
+            language="Blood"
+            implementationClass="org.bloodlang.intellij.refactoring.BloodNamesValidator"/>
+
+        <lang.refactoringSupport
+            language="Blood"
+            implementationClass="org.bloodlang.intellij.refactoring.BloodRefactoringSupportProvider"/>
+
+        <renamePsiElementProcessor
+            implementation="org.bloodlang.intellij.refactoring.BloodRenamePsiElementProcessor"/>
+
+        <lang.commenter
+            language="Blood"
+            implementationClass="org.bloodlang.intellij.BloodCommenter"/>
+    </extensions>
+</idea-plugin>

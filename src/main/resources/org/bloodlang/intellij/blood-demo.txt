@@ -1,0 +1,77 @@
+#!/usr/bin/env blood
+// Blood sample shown in the color settings preview.
+namespace shop.cart
+
+/// A line item; `qty` defaults to one.
+@<attr>derive</attr>(Eq)
+<ck>pub</ck> struct Line {
+    sku: str
+    qty: u64 = 1
+}
+
+@<attr>derive</attr>(Copy, Eq)
+<ck>pub</ck> enum Status {
+    Open
+    Paid { at: u64 }
+}
+
+const MAX_LINES: u64 = 100
+const PREFIX: str = r#"raw "quotes" stay verbatim"#
+
+<ck>pub</ck> struct TooBig { n: u64 }
+
+<ck>pub</ck> <ck>trait</ck> Priced {
+    fn price(x: Self) -> u64;
+}
+
+<ck>pub</ck> <ck>service</ck> Greeter <ck>default</ck> Greeter.Plain {
+    fn greet(name: str) -> str;
+}
+
+<ck>pub</ck> <ck>layer</ck> Greeter.Plain: Greeter {
+    fn greet(name: str) -> str { "hi $name" }
+}
+
+<ck>pub</ck> <ck>bundle</ck> Quiet = { Greeter.Plain }
+
+<ck>type</ck> Percent = u64 <ck>where</ck> self <= 100
+
+/// Companion function; called as `line.price()`.
+<ck>pub</ck> fn Line.price(l: Line) -> u64 requires l.qty > 0 {
+    l.qty * 3
+}
+
+fn checked(n: u64) -> u64 <ck>fails</ck> { TooBig } {
+    if n > MAX_LINES { <ck>fail</ck> TooBig { n } } else { n }
+}
+
+<ck>pub</ck> fn label(n: u64) -> str {
+    let status = if n > 0 { Status.Paid(n) } else { Status.Open }
+    let open = status <ck>is</ck> .Open
+    let text = match status {
+        .Paid { at } => "paid at ${at + 1}",
+        .Open => r#"open"#,
+    }
+    let count: u64 = 0
+    for i <ck>in</ck> 0..n {
+        count += i
+    }
+    let bytes = b"AB\x00\x01"
+    let cstr = c"hello"
+    let ch: u8 = '\n'
+    let who = "world"
+    let greeting = "hi $who, ${count} items $$5"
+    let r#type = 0x1Fu8
+    let ratio: f64 = 1.5e3
+    let note = """
+        block text with $who
+    """
+    assert bytes.len() == 4 && cstr.len() == 5 && ch == '\n'
+    assert r#type == 31u8 && ratio > 0.0 && note.len() > 0
+    let ok = <ck>try</ck> { checked(n)? } catch { TooBig { n: big } => big }
+    if open || ok > MAX_LINES { text } else { greeting }
+}
+
+test "formats labels" {
+    <ck>assert</ck> label(3).len() > 0
+}

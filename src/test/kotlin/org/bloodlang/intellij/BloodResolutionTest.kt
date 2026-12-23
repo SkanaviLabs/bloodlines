@@ -591,13 +591,17 @@ class BloodResolutionTest : BloodLightTestCase() {
             }
             """.trimIndent(),
         )
-        val target = resolveAtCaret()
-        assertNotNull("Expected Shape.Empty to resolve to the variant", target)
-        assertEquals("Empty", target!!.text)
-        assertEquals(T.VARIANT_DECL, target.node.treeParent?.elementType)
+        val variantOffset = indexOf("enum Shape { Empty") + "enum Shape { ".length
+        val variant = assertResolvesAt("Empty", variantOffset, T.VARIANT_DECL)
+        assertTrue("Expected a named variant declaration", variant.isVariant)
+        assertEquals("Shape", variant.memberOwnerName)
+        assertEquals(T.ENUM_DECL, variant.memberOwnerKind)
+        assertEquals("Shape.Empty", variant.qualifiedMemberName)
+        assertEquals(listOf("Shape"), variant.memberOwnerPath)
+        assertEquals("Empty", variant.nameIdentifier?.text)
     }
 
-    fun testMemberFieldAccessOnLocalIsNotResolved() {
+    fun testMemberFieldAccessOnLocalResolvesToStructField() {
         configure(
             """
             struct Line { qty: u64 }
@@ -609,12 +613,20 @@ class BloodResolutionTest : BloodLightTestCase() {
             }
             """.trimIndent(),
         )
-        // Even though a local `qty`, a const `qty` and a companion exist, `l.qty`
-        // requires the receiver type and must stay unresolved.
-        assertUnresolved()
+        // The receiver type anchors `l.qty` to the struct field, despite the
+        // same-named local, const and companion declared in the file.
+        val fieldOffset = indexOf("struct Line { qty") + "struct Line { ".length
+        val field = assertResolvesAt("qty", fieldOffset, T.FIELD_DECL)
+        assertTrue("Expected a named field declaration", field.isField)
+        assertEquals("Line", field.memberOwnerName)
+        assertEquals(T.STRUCT_DECL, field.memberOwnerKind)
+        assertEquals("Line.qty", field.qualifiedMemberName)
+        assertEquals(listOf("Line"), field.memberOwnerPath)
+        assertEquals("qty", field.nameIdentifier?.text)
+        assertEquals(fieldOffset, field.nameIdentifier?.textRange?.startOffset)
     }
 
-    fun testMethodCallOnLocalIsNotResolved() {
+    fun testMethodCallOnLocalResolvesToCompanion() {
         configure(
             """
             struct Line { qty: u64 }
@@ -624,7 +636,13 @@ class BloodResolutionTest : BloodLightTestCase() {
             }
             """.trimIndent(),
         )
-        assertUnresolved()
+        val companion = assertResolvesAt(
+            "total",
+            indexOf("fn Line.total") + "fn Line.".length,
+            T.FN_DECL,
+        )
+        assertTrue("Expected a companion function", companion.isCompanion)
+        assertEquals(listOf("Line"), companion.ownerSegments)
     }
 
     fun testFieldLabelInStructLiteralIsNotAReference() {

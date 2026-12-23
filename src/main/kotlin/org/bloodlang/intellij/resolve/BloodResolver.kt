@@ -4,11 +4,12 @@ import com.intellij.psi.PsiComment
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiWhiteSpace
-import com.intellij.psi.tree.IElementType
 import org.bloodlang.intellij.BloodTypes as T
 import org.bloodlang.intellij.psi.BloodFile
 import org.bloodlang.intellij.psi.BloodNamedElementImpl
 import org.bloodlang.intellij.psi.BloodReferenceExprImpl
+import org.bloodlang.intellij.semantics.BloodReceiver
+import org.bloodlang.intellij.semantics.BloodSemanticSession
 
 /**
  * Native name resolution for Blood.
@@ -23,13 +24,13 @@ import org.bloodlang.intellij.psi.BloodReferenceExprImpl
  *  3. for dotted paths, the longest prefix that names a top-level declaration
  *     in a namespace (`shop.cart.Line` -> namespace `shop.cart`, name `Line`).
  *
- * Subsequent segments of a dotted path are only resolved when the preceding
- * segment resolved to a *type-like* declaration: enum variants, trait/service/
- * layer operations declared inside the type, and top-level companions such as
- * `fn Line.total` or `layer Greeter.Plain` declared for that type. Member
- * names after a local value, a function call, `self` or any other expression
- * with unknown type are left unresolved on purpose: the plugin has no type
- * inference, and a conservative miss is better than a wrong target.
+ * Subsequent segments of a dotted path are resolved through the native
+ * semantic model: a type qualifier resolves enum variants, trait/service/
+ * layer operations and companions (`fn Line.total`, `layer Greeter.Plain`),
+ * while a value receiver resolves the fields, impl/service operations and
+ * companion methods declared for its inferred type (`line.qty`, `line.price()`,
+ * `make_point().x`, `self.field`). Member lookup is always anchored to the
+ * receiver's resolved type; it never guesses an unrelated same-named member.
  */
 object BloodResolver {
 
@@ -39,7 +40,8 @@ object BloodResolver {
         val chain = collectChain(expr)
         val model = BloodFileModel.get(file)
         val snapshot = BloodProjectIndex.getInstance(file.project).snapshot()
-        val targets = resolveChain(chain.segments, chain.hasLeadingDot, file, model, snapshot)
+        val session = BloodSemanticSession(file, model, snapshot)
+        val targets = resolveChain(chain.segments, chain.hasLeadingDot, file, model, snapshot, session)
         val index = chain.segments.indexOfFirst { it === expr }
         return if (index >= 0) targets.getOrNull(index) else null
     }
@@ -77,6 +79,30 @@ object BloodResolver {
         return null
     }
 
+    private fun nextSignificant(element: PsiElement): PsiElement? {
+        var sibling = element.nextSibling
+        while (sibling != null) {
+            if (!isTrivia(sibling)) return sibling
+            sibling = sibling.nextSibling
+        }
+        return null
+    }
+
+    /** True when the token before [dot] can end an expression (postfix member access). */
+    private fun isPostfixDot(dot: PsiElement): Boolean {
+        val before = prevSignificant(dot) ?: return false
+        val type = before.node.elementType
+        return when (type) {
+            T.REFERENCE_EXPR, T.RPAREN, T.RBRACKET -> true
+            T.STRUCT_LITERAL, T.IF_EXPR, T.MATCH_EXPR, T.LOOP_EXPR, T.FOR_EXPR, T.WHILE_EXPR,
+            T.BLOCK, T.CLOSURE -> true
+            T.KEYWORD -> before.text in setOf("self", "Self", "true", "false")
+            T.INTEGER, T.FLOAT, T.CHAR, T.STRING, T.RAW_STRING, T.BLOCK_STRING, T.BYTE_STRING,
+            T.C_STRING -> true
+            else -> false
+        }
+    }
+
     private fun isTrivia(element: PsiElement): Boolean {
         if (element is PsiWhiteSpace || element is PsiComment) return true
         val type = element.node?.elementType
@@ -93,9 +119,38 @@ object BloodResolver {
         file: BloodFile,
         model: BloodFileModel,
         snapshot: BloodProjectIndex.Snapshot?,
+        session: BloodSemanticSession,
     ): List<PsiElement?> {
         val targets = arrayOfNulls<PsiElement>(segments.size)
-        if (segments.isEmpty() || hasLeadingDot) return targets.toList()
+        if (segments.isEmpty()) return targets.toList()
+
+        if (hasLeadingDot) {
+            // Two shapes share `hasLeadingDot`:
+            //  * a postfix member on a non-reference receiver expression
+            //    (`make().x`, `(p).x`, `self.x`, `p.scale(2).x`, `"s".len`);
+            //  * a genuine leading-dot variant/pattern (`.Some(x)`, `.Open`,
+            //    `.Rect { ... }`) resolved against its expected/scrutinee type.
+            val first = segments[0]
+            val dot = prevSignificant(first)
+            if (dot != null && dot.node.elementType === T.DOT) {
+                if (isPostfixDot(dot)) {
+                    val receiver = session.inference.inferReceiverBeforeDot(dot)
+                    if (receiver != null) {
+                        resolveMemberSteps(receiver, 0, targets, segments, file, model, session)
+                    }
+                } else {
+                    val variant = session.inference.resolveLeadingDotVariant(first)
+                    if (variant != null) {
+                        targets[0] = variant.target
+                        val receiver = variant.receiver
+                        if (segments.size > 1 && receiver != null) {
+                            resolveMemberSteps(receiver, 1, targets, segments, file, model, session)
+                        }
+                    }
+                }
+            }
+            return targets.toList()
+        }
 
         val first = segments[0]
         val firstName = T.semanticName(first.text)
@@ -105,7 +160,8 @@ object BloodResolver {
         val local = model.resolveLocal(firstName, firstOffset)
         if (local != null) {
             targets[0] = local.element
-            resolveMemberSteps(targets, 0, segments, file, model, snapshot)
+            val receiver = session.inference.receiverForLocal(local.element)
+            resolveMemberSteps(receiver, 1, targets, segments, file, model, session)
             return targets.toList()
         }
 
@@ -115,7 +171,8 @@ object BloodResolver {
         val top = pickSameNamespace(sameNamespace, file)
         if (top != null) {
             targets[0] = top.element
-            resolveMemberSteps(targets, 0, segments, file, model, snapshot)
+            val receiver = session.inference.receiverForTopLevel(top)
+            resolveMemberSteps(receiver, 1, targets, segments, file, model, session)
             return targets.toList()
         }
 
@@ -132,112 +189,46 @@ object BloodResolver {
                     .filter { it.ownerSegments.isEmpty() }
                 val decl = pickQualified(candidates, file) ?: continue
                 targets[k] = decl.element
-                resolveMemberSteps(targets, k, segments, file, model, snapshot)
+                val receiver = session.inference.receiverForTopLevel(decl)
+                resolveMemberSteps(receiver, k + 1, targets, segments, file, model, session)
                 return targets.toList()
             }
         }
         return targets.toList()
     }
 
+    /**
+     * Resolves segments starting at [nextIndex] against [initial], threading
+     * the semantic receiver (value type, type qualifier, callable or variant
+     * constructor) from one segment to the next. [targets] receives the PSI
+     * target (field leaf / named element, variant, operation, companion...)
+     * for each resolved segment.
+     */
     private fun resolveMemberSteps(
+        initial: BloodReceiver?,
+        nextIndex: Int,
         targets: Array<PsiElement?>,
-        startIndex: Int,
         segments: List<BloodReferenceExprImpl>,
         file: BloodFile,
         model: BloodFileModel,
-        snapshot: BloodProjectIndex.Snapshot?,
+        session: BloodSemanticSession,
     ) {
-        for (i in startIndex + 1 until segments.size) {
-            val current = targets[i - 1] ?: break
-            targets[i] = resolveMember(current, T.semanticName(segments[i].text), file, model, snapshot)
+        var receiver: BloodReceiver? = initial
+        for (i in nextIndex until segments.size) {
+            val current = receiver ?: break
+            val ref = segments[i]
+            val memberName = T.semanticName(ref.text)
+            val isCall = nextSignificant(ref)?.node?.elementType === T.LPAREN
+            val resolution = session.members.resolveMember(current, memberName, file, model, isCall) ?: break
+            targets[i] = resolution.target
+            val next = resolution.receiver
+            if (next == null) break
+            receiver = next
         }
-    }
-
-    private fun resolveMember(
-        target: PsiElement,
-        memberName: String,
-        refFile: BloodFile,
-        refModel: BloodFileModel,
-        snapshot: BloodProjectIndex.Snapshot?,
-    ): PsiElement? {
-        val named = target as? BloodNamedElementImpl ?: return null
-        if (named.kind !in T.TYPE_LIKE_KINDS) return null
-
-        // Direct members: enum variants, trait/service/layer operations.
-        directMember(named, memberName)?.let { return it }
-
-        // Companions and layers declared for the type: `fn Type.name`, `layer Service.Name`.
-        val targetName = named.semanticName ?: return null
-        val targetNamespace = namespaceOf(named)
-        val candidates = ArrayList<BloodTopLevelDecl>()
-        snapshot?.byName?.get(memberName)?.let { candidates.addAll(it) }
-        refModel.topLevel.filter { it.name == memberName }.forEach { decl ->
-            if (candidates.none { it.element === decl.element }) candidates.add(decl)
-        }
-        val targetFile = named.containingFile as? BloodFile
-        if (targetFile != null) {
-            BloodFileModel.get(targetFile).topLevel.filter { it.name == memberName }.forEach { decl ->
-                if (candidates.none { it.element === decl.element }) candidates.add(decl)
-            }
-        }
-        val companions = candidates.filter { decl ->
-            decl.namespace == targetNamespace && ownerMatches(decl.ownerSegments, targetName, targetNamespace)
-        }
-        return pickCompanion(companions, refFile)
-    }
-
-    private fun directMember(named: BloodNamedElementImpl, memberName: String): PsiElement? {
-        return when (named.kind) {
-            T.ENUM_DECL -> {
-                // Variants live inside the VARIANT_LIST child of the enum.
-                var child = named.node.firstChildNode
-                while (child != null) {
-                    if (child.elementType === T.VARIANT_LIST || child.elementType === T.VARIANT_DECL) {
-                        findMemberInContainer(child.psi, T.VARIANT_DECL, memberName)?.let { return it }
-                    }
-                    child = child.treeNext
-                }
-                null
-            }
-            T.TRAIT_DECL, T.SERVICE_DECL, T.LAYER_DECL -> findMemberInContainer(named, T.OP_DECL, memberName)
-            else -> null
-        }
-    }
-
-    private fun findMemberInContainer(container: PsiElement, childType: IElementType, memberName: String): PsiElement? {
-        var child = container.node.firstChildNode
-        while (child != null) {
-            if (child.elementType === childType) {
-                val leaf = firstPlainIdentifierLeaf(child.psi)
-                if (leaf != null && T.semanticName(leaf.text) == memberName) return leaf
-            }
-            child = child.treeNext
-        }
-        return null
-    }
-
-    private fun firstPlainIdentifierLeaf(composite: PsiElement): PsiElement? {
-        var child = composite.node.firstChildNode
-        while (child != null) {
-            if (child.elementType === T.IDENTIFIER) return child.psi
-            // The name is always a direct leaf; stop at the first composite to avoid
-            // descending into parameters or bodies.
-            if (child.firstChildNode != null) return null
-            child = child.treeNext
-        }
-        return null
-    }
-
-    private fun ownerMatches(ownerSegments: List<String>, typeName: String, typeNamespace: String): Boolean {
-        if (ownerSegments.isEmpty()) return false
-        if (ownerSegments.size == 1) return ownerSegments[0] == typeName
-        if (ownerSegments.last() != typeName) return false
-        val prefix = ownerSegments.dropLast(1).joinToString(".")
-        return prefix == typeNamespace
     }
 
     // ---------------------------------------------------------------------
-    // Candidate lookup and disambiguation
+    // Candidate lookup and disambiguation (preserved plugin rules)
     // ---------------------------------------------------------------------
 
     private fun qualify(namespace: String, name: String): String =
@@ -287,25 +278,5 @@ object BloodResolver {
         }
         val sameFile = candidates.filter { it.file === file }
         return if (sameFile.size == 1) sameFile[0] else null
-    }
-
-    /**
-     * Companion / layer candidate for member lookup. A private companion is only
-     * visible from its own file; public companions are visible everywhere.
-     */
-    private fun pickCompanion(candidates: List<BloodTopLevelDecl>, refFile: PsiFile): PsiElement? {
-        if (candidates.isEmpty()) return null
-        val sameRefFile = candidates.filter { it.file === refFile }
-        if (sameRefFile.size == 1) return sameRefFile[0].element
-        if (sameRefFile.size > 1) {
-            val public = sameRefFile.filter { it.isPublic }
-            if (public.size == 1) return public[0].element
-            return null
-        }
-        val visible = candidates.filter { it.isPublic || it.file === refFile }
-        val public = visible.filter { it.isPublic }
-        if (public.size == 1) return public[0].element
-        if (public.size > 1) return null
-        return if (visible.size == 1) visible[0].element else null
     }
 }

@@ -516,13 +516,13 @@ class BloodParserTest : BloodLightTestCase() {
             struct Point { x: u64 }
             fn f(xs: Vec<u64>, p: u64) -> u64 {
                 let total = 0
-                for x in xs.filter { p } {
+                for x in xs.filter({ _ => true }) {
                     total += x
                 }
-                if xs.any { p => p > 0 } {
+                if xs.any({ p => p > 0 }) {
                     total += 1
                 }
-                while xs.any { q => q > 0 } {
+                while xs.any({ q => q > 0 }) {
                     total += 1
                 }
                 if p == Point { x: 1 } {
@@ -565,7 +565,7 @@ class BloodParserTest : BloodLightTestCase() {
         // The closure `p` in `if xs.any { p => p > 0 }` is a binder in the condition,
         // and the if body carries its own BLOCK inside IF_EXPR.
         val ifStart = text.indexOf("if xs.any")
-        val closureP = text.indexOf("xs.any { p") + "xs.any { ".length
+        val closureP = text.indexOf("xs.any({ p") + "xs.any({ ".length
         val condP = text.indexOf("p > 0")
         val condPRef = refAt(condP, "p")
         assertTrue("p usage must be inside CLOSURE, got ${ancestors(condPRef)}", ancestors(condPRef).contains(T.CLOSURE))
@@ -612,7 +612,7 @@ class BloodParserTest : BloodLightTestCase() {
         }
         assertEquals(text.indexOf("for x in") + 4, model.resolveLocal("x", forX)?.declOffset)
         assertEquals(closureP, model.resolveLocal("p", condP)?.declOffset)
-        assertEquals(text.indexOf("xs.any { q") + "xs.any { ".length, model.resolveLocal("q", whileQ)?.declOffset)
+        assertEquals(text.indexOf("xs.any({ q") + "xs.any({ ".length, model.resolveLocal("q", whileQ)?.declOffset)
         assertEquals(text.indexOf("xs.find { r") + "xs.find { ".length, model.resolveLocal("r", matchR)?.declOffset)
         assertEquals(text.indexOf(".Some(v)") + 6, model.resolveLocal("v", armV)?.declOffset)
     }
@@ -704,8 +704,9 @@ class BloodParserTest : BloodLightTestCase() {
     fun testParserIsTolerantOnMalformedInput() {
         val code = "fn ( { [ ) ] } let = if ((( struct enum @ ;; \"unterminated\n                @@@ r# struct fn\n"
         val file = configure(code)
-        // The parser never reports syntax errors; it must consume the whole file.
-        assertNoErrors(file)
+        // Malformed input now reports syntax errors but must still consume the whole file.
+        val errors = PsiTreeUtil.findChildrenOfType(file, com.intellij.psi.PsiErrorElement::class.java)
+        assertTrue("Malformed input should report syntax errors", errors.isNotEmpty())
         assertEquals(code, file.text)
         val lastLeaf = file.node.lastChildNode
         assertNotNull(lastLeaf)

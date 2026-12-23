@@ -1185,4 +1185,53 @@ class BloodTypeInferenceTest : BloodLightTestCase() {
         assertBindingType("cLen", "u64")
         assertNoErrors(file)
     }
+
+    // ------------------------------------------------------------------
+    // Full expression AST coverage
+    // ------------------------------------------------------------------
+
+    fun testExpressionAstVariantsInference() {
+        val file = configure(
+            """
+            struct Point { x: u64, y: u64 }
+            fn get() -> Option<Point> { Option.None }
+            fn f(p: Point, xs: Vec<Point>) -> u64 {
+                let a = (p)
+                let t = (p.x, p.y)
+                let pair = (p, p)
+                let first = pair.0
+                let list = [p, p]
+                let comp = [q.x * 2 for q in xs]
+                let neg = -p.x
+                let ok = !false && p.x > 1
+                let range = 0..p.x
+                let idx = xs[0]
+                let field = idx.x
+                let maybe = get()?
+                let m = [1, 2][0]
+                let n = (if p.x > 0 { p } else { p }).x
+                let r = first.x + field + n + m + comp.len() + maybe.x
+                r
+            }
+            """.trimIndent(),
+        )
+        assertBindingType("a", "Point")
+        assertBindingType("t", "(u64, u64)")
+        assertBindingType("pair", "(Point, Point)")
+        assertBindingType("first", "Point")
+        assertBindingType("list", "Vec<Point>")
+        assertBindingType("comp", "Vec<u64>")
+        assertBindingType("neg", "u64")
+        assertBindingType("ok", "bool")
+        assertBindingType("range", "Range<u64>")
+        assertBindingType("idx", "Point")
+        assertBindingType("field", "u64")
+        assertBindingType("maybe", "Point")
+        assertBindingType("m", "u64")
+        assertBindingType("n", "u64")
+        assertInferredTypeAt(offsetOf("first.x") + 0, "Point")
+        assertInferredTypeAt(offsetOf("idx.x") + 0, "Point")
+        assertInferredTypeAt(offsetOf("(if p.x > 0 { p } else { p }).x") + "(if p.x > 0 { p } else { p }).".length, "u64")
+        assertNoErrors(file)
+    }
 }

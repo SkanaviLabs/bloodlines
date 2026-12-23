@@ -349,7 +349,7 @@ class BloodInterpolationParserTest : BloodLightTestCase() {
     // Tolerant recovery
     // ------------------------------------------------------------------
 
-    fun testUnterminatedStringsAndHolesConsumeWholeFileWithoutErrors() {
+    fun testUnterminatedStringsAndHolesReportErrorsAndConsumeWholeFile() {
         val inputs = listOf(
             "fn f() -> str { \"oops \${x",
             "fn f() -> str { \"a \${ f(\"inner",
@@ -359,7 +359,8 @@ class BloodInterpolationParserTest : BloodLightTestCase() {
         )
         for (code in inputs) {
             val file = configure(code)
-            assertNoErrors(file)
+            val errors = PsiTreeUtil.findChildrenOfType(file, com.intellij.psi.PsiErrorElement::class.java)
+            assertTrue("Malformed string/hole input should report a syntax error: $code", errors.isNotEmpty())
             assertWholeFileConsumed(file)
             assertEquals(code, file.text)
         }
@@ -370,7 +371,8 @@ class BloodInterpolationParserTest : BloodLightTestCase() {
         // hole at the right place and the trailing `tail` must stay string text.
         val code = "fn f() -> str { \"a \${ f( } tail\" + after }"
         val file = configure(code)
-        assertNoErrors(file)
+        val errors = PsiTreeUtil.findChildrenOfType(file, com.intellij.psi.PsiErrorElement::class.java)
+        assertTrue("Unclosed parenthesis in a hole should report a syntax error", errors.isNotEmpty())
         assertEquals(1, nodesInFile(file, T.STRING_HOLE).size)
         val literal = nodesInFile(file, T.STRING_LITERAL)
         assertEquals(1, literal.size)

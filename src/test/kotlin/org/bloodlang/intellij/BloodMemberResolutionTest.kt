@@ -1113,4 +1113,17 @@ class BloodMemberResolutionTest : BloodLightTestCase() {
         )
         assertFieldAt(offsetOf("${'$'}{p.x}") + "${'$'}{p.".length, "x", offsetOf("x: u64"))
     }
+
+    fun testNamedArgumentLeadingDotResolution() {
+        configure(
+            """
+            enum Color { Red, Blue }
+            fn paint(color: Color) -> u64 { 0 }
+            fn f() -> u64 {
+                paint(color: .Red)
+            }
+            """.trimIndent(),
+        )
+        assertResolvesToDeclarationAt(offsetOf("color: .Red") + "color: .".length, variantElement("Red"))
+    }
 }

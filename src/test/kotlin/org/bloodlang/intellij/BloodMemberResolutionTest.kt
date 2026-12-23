@@ -1101,4 +1101,16 @@ class BloodMemberResolutionTest : BloodLightTestCase() {
         )
         assertResolvesToDeclarationAt(offsetOf("fail .NotFound") + "fail .".length, variantElement("NotFound"))
     }
+
+    fun testMemberAccessInsideInterpolationHoleResolves() {
+        configure(
+            """
+            struct Point { x: u64 }
+            fn f(p: Point, name: str) -> str {
+                "point ${'$'}{p.x} by ${'$'}{name.trim()}"
+            }
+            """.trimIndent(),
+        )
+        assertFieldAt(offsetOf("${'$'}{p.x}") + "${'$'}{p.".length, "x", offsetOf("x: u64"))
+    }
 }

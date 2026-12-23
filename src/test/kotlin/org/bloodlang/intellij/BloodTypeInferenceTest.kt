@@ -1111,4 +1111,78 @@ class BloodTypeInferenceTest : BloodLightTestCase() {
         assertInferredTypeAt(offsetOf("=> code") + 3, "u64")
         assertNoErrors(file)
     }
+
+    // ------------------------------------------------------------------
+    // String literal PSI (STRING_LITERAL / holes)
+    // ------------------------------------------------------------------
+
+    fun testInterpolatedStringLiteralTypesAndChains() {
+        val file = configure(
+            """
+            struct Point { x: u64 }
+            fn f(name: str, p: Point) -> u64 {
+                let plain = "hello"
+                let interp = "hi ${'$'}name and ${'$'}{p.x}"
+                let trimmed = interp.trim()
+                let n = "hi ${'$'}{p.x}".trim().len()
+                let hole = "${'$'}{p.x}"
+                let k = hole.len()
+                let nested = "a ${'$'}{ "b ${'$'}{name}".trim() } c"
+                n + k
+            }
+            """.trimIndent(),
+        )
+        assertBindingType("plain", "str")
+        assertBindingType("interp", "str")
+        assertBindingType("trimmed", "str")
+        assertBindingType("n", "u64")
+        assertBindingType("hole", "str")
+        assertBindingType("k", "u64")
+        assertBindingType("nested", "str")
+        assertFieldResolvesAt(
+            offsetOf("and ${'$'}{p.x}") + "and ${'$'}{p.".length,
+            "x",
+            offsetOf("x: u64"),
+        )
+        assertNoErrors(file)
+    }
+
+    fun testBlockStringLiteralTypesAndChains() {
+        val code = "fn f(name: str) -> u64 {\n" +
+            "    let block = \"\"\"\n" +
+            "hi ${'$'}name\n" +
+            "\"\"\"\n" +
+            "    let trimmed = block.trim()\n" +
+            "    let n = block.trim().len()\n" +
+            "    n\n" +
+            "}"
+        val file = configure(code)
+        assertBindingType("block", "str")
+        assertBindingType("trimmed", "str")
+        assertBindingType("n", "u64")
+        assertNoErrors(file)
+    }
+
+    fun testRawByteAndCStringTypesStayCorrect() {
+        val file = configure(
+            """
+            fn f() -> u64 {
+                let raw = r"raw ${'$'}not_a_hole"
+                let rawLen = raw.len()
+                let bytes = b"AB"
+                let bytesLen = bytes.len()
+                let cstr = c"AB"
+                let cLen = cstr.len()
+                rawLen + bytesLen + cLen
+            }
+            """.trimIndent(),
+        )
+        assertBindingType("raw", "str")
+        assertBindingType("rawLen", "u64")
+        assertBindingType("bytes", "[u8; ?]")
+        assertBindingType("bytesLen", "u64")
+        assertBindingType("cstr", "str")
+        assertBindingType("cLen", "u64")
+        assertNoErrors(file)
+    }
 }

@@ -135,6 +135,9 @@ internal class BloodExpressionInference(private val session: BloodSemanticSessio
             type === T.IF_EXPR -> inferIfResult(element)
             type === T.BLOCK -> inferBlockResult(element)
             type === T.LOOP_EXPR || type === T.FOR_EXPR || type === T.WHILE_EXPR -> inferLoopBreakResult(element)
+            // Ordinary and block strings (including interpolation holes) are a
+            // STRING_LITERAL composite; raw/byte/C strings stay opaque leaves.
+            type === T.STRING_LITERAL -> BloodReceiver.Value(BloodType.Builtin("str"))
             type === T.KEYWORD -> inferKeyword(element)
             type === T.INTEGER || type === T.FLOAT || type === T.CHAR || type === T.STRING ||
                 type === T.RAW_STRING || type === T.BLOCK_STRING || type === T.BYTE_STRING ||
@@ -356,7 +359,7 @@ internal class BloodExpressionInference(private val session: BloodSemanticSessio
                 BloodType.Builtin(suffix)
             }
             T.CHAR -> BloodType.Builtin("char")
-            T.STRING, T.RAW_STRING, T.BLOCK_STRING, T.C_STRING -> BloodType.Builtin("str")
+            T.STRING, T.STRING_LITERAL, T.RAW_STRING, T.BLOCK_STRING, T.C_STRING -> BloodType.Builtin("str")
             T.BYTE_STRING -> BloodType.Array(BloodType.Builtin("u8"), null)
             else -> BloodType.Unknown
         }
@@ -937,8 +940,8 @@ internal class BloodExpressionInference(private val session: BloodSemanticSessio
         val type = element.node.elementType
         return when (type) {
             T.REFERENCE_EXPR, T.RPAREN, T.RBRACKET -> true
-            T.STRUCT_LITERAL, T.IF_EXPR, T.MATCH_EXPR, T.LOOP_EXPR, T.FOR_EXPR, T.WHILE_EXPR,
-            T.BLOCK, T.CLOSURE -> true
+            T.STRUCT_LITERAL, T.STRING_LITERAL, T.IF_EXPR, T.MATCH_EXPR, T.LOOP_EXPR, T.FOR_EXPR,
+            T.WHILE_EXPR, T.BLOCK, T.CLOSURE -> true
             T.KEYWORD -> element.text in setOf("self", "Self", "true", "false")
             T.INTEGER, T.FLOAT, T.CHAR, T.STRING, T.RAW_STRING, T.BLOCK_STRING, T.BYTE_STRING, T.C_STRING -> true
             else -> false
@@ -1976,7 +1979,9 @@ internal class BloodExpressionInference(private val session: BloodSemanticSessio
             if (end > eq + 1) {
                 val last = items[end - 1]
                 val t = last.node.elementType
-                if (t === T.STRING || t === T.RAW_STRING || t === T.BLOCK_STRING) return BloodType.Builtin("str")
+                if (t === T.STRING || t === T.STRING_LITERAL || t === T.RAW_STRING || t === T.BLOCK_STRING) {
+                    return BloodType.Builtin("str")
+                }
                 if (t === T.INTEGER) return BloodType.Builtin("u64")
                 if (t === T.FLOAT) return BloodType.Builtin("f64")
                 if (t === T.CHAR) return BloodType.Builtin("char")

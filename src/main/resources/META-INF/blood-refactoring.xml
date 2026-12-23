@@ -1,0 +1,65 @@
+<!--
+  Blood refactoring registrations: Safe Delete and Extract Variable/Function.
+
+  This file is a standalone plugin-descriptor fragment. Include its contents in
+  the main src/main/resources/META-INF/plugin.xml (or load it via XInclude):
+
+    <xi:include href="blood-refactoring.xml"/>
+
+  with xmlns:xi="http://www.w3.org/2001/XInclude" declared on the root
+  <idea-plugin> element.
+
+  Integration with RefactoringSupportProvider (owned by the rename provider):
+    override fun isSafeDeleteAvailable(element: PsiElement): Boolean =
+        BloodSafeDeleteProcessor.targetFor(element) != null
+    override fun getIntroduceVariableHandler(): RefactoringActionHandler =
+        BloodIntroduceVariableHandler()
+    override fun getExtractMethodHandler(): RefactoringActionHandler =
+        BloodExtractFunctionHandler()
+  After wiring those provider methods, the platform IntroduceVariable,
+  ExtractMethod and SafeDelete actions also work (the Safe Delete delegate
+  performs the same region-aware deletion inside prepareForDeletion); the
+  Blood-named actions below remain available in the Blood Refactorings submenu.
+  No keyboard shortcuts are assigned, so there is no conflict with rename or
+  any platform shortcut.
+-->
+<idea-plugin>
+    <extensions defaultExtensionNs="com.intellij">
+        <!-- Platform Safe Delete delegate (usages/conflicts) for Blood declarations. -->
+        <refactoring.safeDeleteProcessor
+            implementation="org.bloodlang.intellij.refactoring.delete.BloodSafeDeleteProcessorDelegate"/>
+    </extensions>
+
+    <actions>
+        <!-- "Blood Refactorings" submenu: visible only in Blood editors. -->
+        <group id="BloodRefactoringsGroup"
+               class="org.bloodlang.intellij.refactoring.extract.BloodRefactoringActionsGroup"
+               popup="true"
+               text="Blood Refactorings"
+               description="Blood-specific refactorings">
+            <add-to-group group-id="RefactoringMenu" anchor="last"/>
+            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+        </group>
+
+        <action id="Blood.ExtractVariable"
+                class="org.bloodlang.intellij.refactoring.extract.BloodExtractVariableAction"
+                text="Extract Variable (Blood)"
+                description="Extract the selected Blood expression into a local let binding">
+            <add-to-group group-id="BloodRefactoringsGroup" anchor="first"/>
+        </action>
+
+        <action id="Blood.ExtractFunction"
+                class="org.bloodlang.intellij.refactoring.extract.BloodExtractFunctionAction"
+                text="Extract Function (Blood)"
+                description="Extract the selected Blood expression or complete statements into a function">
+            <add-to-group group-id="BloodRefactoringsGroup" anchor="after" relative-to-action="Blood.ExtractVariable"/>
+        </action>
+
+        <action id="Blood.SafeDelete"
+                class="org.bloodlang.intellij.refactoring.delete.BloodSafeDeleteAction"
+                text="Safe Delete (Blood)"
+                description="Delete the selected Blood declaration only when it is unreferenced">
+            <add-to-group group-id="BloodRefactoringsGroup" anchor="last"/>
+        </action>
+    </actions>
+</idea-plugin>

@@ -2,7 +2,7 @@
   Plugin descriptor for Blood Language Support.
   See https://plugins.jetbrains.com/docs/intellij/plugin-configuration-file.html
 -->
-<idea-plugin>
+<idea-plugin xmlns:xi="http://www.w3.org/2001/XInclude">
     <id>org.bloodlang.blood</id>
     <name>Blood Language Support</name>
     <vendor url="https://blood-lang.org/">Blood Language Community</vendor>
@@ -66,6 +66,10 @@
             language="Blood"
             implementationClass="org.bloodlang.intellij.highlighting.BloodAnnotator"/>
 
+        <annotator
+            language="Blood"
+            implementationClass="org.bloodlang.intellij.highlighting.BloodDuplicateDeclarationAnnotator"/>
+
         <lang.findUsagesProvider
             language="Blood"
             implementationClass="org.bloodlang.intellij.findusages.BloodFindUsagesProvider"/>
@@ -85,4 +89,7 @@
             language="Blood"
             implementationClass="org.bloodlang.intellij.BloodCommenter"/>
     </extensions>
+
+    <!-- Safe Delete and Extract Variable/Function registrations. -->
+    <xi:include href="blood-refactoring.xml"/>
 </idea-plugin>

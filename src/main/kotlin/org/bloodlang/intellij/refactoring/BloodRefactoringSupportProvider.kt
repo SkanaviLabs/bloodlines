@@ -2,19 +2,33 @@ package org.bloodlang.intellij.refactoring
 
 import com.intellij.lang.refactoring.RefactoringSupportProvider
 import com.intellij.psi.PsiElement
+import com.intellij.refactoring.RefactoringActionHandler
 import org.bloodlang.intellij.psi.BloodNamedElementImpl
+import org.bloodlang.intellij.refactoring.delete.BloodSafeDeleteProcessor
+import org.bloodlang.intellij.refactoring.extract.BloodExtractFunctionHandler
+import org.bloodlang.intellij.refactoring.extract.BloodIntroduceVariableHandler
 
 /**
- * Refactoring capabilities for Blood. Rename is offered for named declarations
- * (top-level items, companions and qualified layers, struct fields, enum
- * variants, trait/service/layer operations, parameters, type parameters and
- * pattern binders). Safe delete and extract refactorings are handled
- * separately.
+ * Refactoring capabilities for Blood.
+ *
+ * Rename is offered for named declarations (top-level items, companions and
+ * qualified layers, struct fields, enum variants, trait/service/layer
+ * operations, parameters, type parameters and pattern binders). Safe Delete
+ * and Extract Variable/Function use the Blood-owned processors through their
+ * platform refactoring entry points, in addition to the dedicated Blood
+ * Refactorings actions.
  */
 class BloodRefactoringSupportProvider : RefactoringSupportProvider() {
 
     override fun isInplaceRenameAvailable(element: PsiElement, context: PsiElement?): Boolean =
         element is BloodNamedElementImpl && element.nameIdentifier != null
 
-    override fun isSafeDeleteAvailable(element: PsiElement): Boolean = false
+    override fun isSafeDeleteAvailable(element: PsiElement): Boolean =
+        BloodSafeDeleteProcessor.targetFor(element) != null
+
+    override fun getIntroduceVariableHandler(): RefactoringActionHandler =
+        BloodIntroduceVariableHandler()
+
+    override fun getExtractMethodHandler(): RefactoringActionHandler =
+        BloodExtractFunctionHandler()
 }

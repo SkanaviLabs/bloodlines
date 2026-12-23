@@ -916,14 +916,21 @@ internal class BloodMemberResolver(private val session: BloodSemanticSession) {
      * generic parameters from the receiver and arguments before resolving the
      * declared return type.
      */
-    fun callReturnType(callable: BloodCallable, argTypes: List<BloodType>): BloodType? {
+    fun callReturnType(
+        callable: BloodCallable,
+        argTypes: List<BloodType>,
+        explicitTypeArgs: List<BloodType> = emptyList(),
+    ): BloodType? {
         val decl = callable.declaration
         val file = callable.file
         val ctx = BloodTypeContext(file, session.snapshot)
         val env = HashMap<String, BloodType>(callable.fixedEnv)
         val bindable = LinkedHashSet<String>()
-        for (p in BloodTypeSyntax.typeParamNamesOf(decl)) {
-            if (!env.containsKey(p)) {
+        val localTypeParams = BloodTypeSyntax.typeParamNamesOf(decl)
+        for ((index, p) in localTypeParams.withIndex()) {
+            if (index < explicitTypeArgs.size) {
+                env[p] = explicitTypeArgs[index]
+            } else if (!env.containsKey(p)) {
                 env[p] = BloodType.TypeParam(p)
                 bindable.add(p)
             }
@@ -1101,11 +1108,45 @@ internal class BloodMemberResolver(private val session: BloodSemanticSession) {
             }
             is BloodReceiver.Constructor -> {
                 val info = receiver.info
-                info.payloadTypes.getOrNull(argIndex)
+                val raw = info.payloadTypes.getOrNull(argIndex)
                     ?: info.namedFieldTypes.values.toList().getOrNull(argIndex)
+                substituteConstructorField(info, raw)
             }
             else -> null
         }
+    }
+
+    /** Expected type of a named argument (`label: value` / `label = value`). */
+    fun expectedNamedArgumentType(receiver: BloodReceiver, label: String): BloodType? {
+        return when (receiver) {
+            is BloodReceiver.FunctionValue -> {
+                val callable = receiver.callable
+                val ctx = BloodTypeContext(callable.file, session.snapshot)
+                val env = HashMap<String, BloodType>(callable.fixedEnv)
+                for (p in BloodTypeSyntax.typeParamNamesOf(callable.declaration)) {
+                    if (!env.containsKey(p)) env[p] = BloodType.TypeParam(p)
+                }
+                val params = parseParams(
+                    callable.declaration, ctx, callable.declaration.textRange.startOffset,
+                    env, callable.ownerType,
+                )
+                params.firstOrNull { it.name == label && !it.isSelf }?.type
+            }
+            is BloodReceiver.Constructor -> {
+                substituteConstructorField(receiver.info, receiver.info.namedFieldTypes[label])
+            }
+            else -> null
+        }
+    }
+
+    private fun substituteConstructorField(info: BloodConstructorInfo, raw: BloodType?): BloodType? {
+        if (raw == null) return null
+        if (info.genericParamNames.isNotEmpty() && info.qualifierArgs.size == info.genericParamNames.size) {
+            val env = HashMap<String, BloodType>()
+            for (i in info.genericParamNames.indices) env[info.genericParamNames[i]] = info.qualifierArgs[i]
+            return raw.substitute(env)
+        }
+        return raw
     }
 
     /**

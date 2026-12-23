@@ -215,6 +215,63 @@ object BloodTypes {
     @JvmField val STRUCT_LITERAL = BloodElementType("STRUCT_LITERAL")
 
     // ---------------------------------------------------------------------
+    // Expression AST nodes
+    // ---------------------------------------------------------------------
+
+    @JvmField val LITERAL_EXPR = BloodElementType("LITERAL_EXPR")
+    @JvmField val PATH_EXPR = BloodElementType("PATH_EXPR")
+    @JvmField val PAREN_EXPR = BloodElementType("PAREN_EXPR")
+    @JvmField val TUPLE_EXPR = BloodElementType("TUPLE_EXPR")
+    @JvmField val LIST_EXPR = BloodElementType("LIST_EXPR")
+    @JvmField val COMPREHENSION_EXPR = BloodElementType("COMPREHENSION_EXPR")
+    @JvmField val UNARY_EXPR = BloodElementType("UNARY_EXPR")
+    @JvmField val BINARY_EXPR = BloodElementType("BINARY_EXPR")
+    @JvmField val ASSIGN_EXPR = BloodElementType("ASSIGN_EXPR")
+    @JvmField val RANGE_EXPR = BloodElementType("RANGE_EXPR")
+    @JvmField val IS_EXPR = BloodElementType("IS_EXPR")
+    @JvmField val FIELD_EXPR = BloodElementType("FIELD_EXPR")
+    @JvmField val INDEX_EXPR = BloodElementType("INDEX_EXPR")
+    @JvmField val CALL_EXPR = BloodElementType("CALL_EXPR")
+    @JvmField val TYPE_APPLICATION_EXPR = BloodElementType("TYPE_APPLICATION_EXPR")
+    @JvmField val ARGUMENT_LIST = BloodElementType("ARGUMENT_LIST")
+    @JvmField val ARGUMENT = BloodElementType("ARGUMENT")
+    @JvmField val NAMED_ARGUMENT = BloodElementType("NAMED_ARGUMENT")
+    @JvmField val TYPE_ARGUMENT_LIST = BloodElementType("TYPE_ARGUMENT_LIST")
+    @JvmField val PROPAGATE_EXPR = BloodElementType("PROPAGATE_EXPR")
+    @JvmField val CONSTRUCT_EXPR = BloodElementType("CONSTRUCT_EXPR")
+    @JvmField val SPREAD_FIELD = BloodElementType("SPREAD_FIELD")
+    @JvmField val TAGGED_STRING_EXPR = BloodElementType("TAGGED_STRING_EXPR")
+
+    @JvmField val TRY_EXPR = BloodElementType("TRY_EXPR")
+    @JvmField val ASSERT_EXPR = BloodElementType("ASSERT_EXPR")
+    @JvmField val FAIL_EXPR = BloodElementType("FAIL_EXPR")
+    @JvmField val RETURN_EXPR = BloodElementType("RETURN_EXPR")
+    @JvmField val BREAK_EXPR = BloodElementType("BREAK_EXPR")
+    @JvmField val CONTINUE_EXPR = BloodElementType("CONTINUE_EXPR")
+    @JvmField val DEFER_EXPR = BloodElementType("DEFER_EXPR")
+    @JvmField val ERRDEFER_EXPR = BloodElementType("ERRDEFER_EXPR")
+    @JvmField val PROVIDE_EXPR = BloodElementType("PROVIDE_EXPR")
+    @JvmField val SCOPE_EXPR = BloodElementType("SCOPE_EXPR")
+    @JvmField val FORK_EXPR = BloodElementType("FORK_EXPR")
+    @JvmField val ALL_EXPR = BloodElementType("ALL_EXPR")
+    @JvmField val RACE_EXPR = BloodElementType("RACE_EXPR")
+    @JvmField val RACE_OK_EXPR = BloodElementType("RACE_OK_EXPR")
+    @JvmField val WITH_TIMEOUT_EXPR = BloodElementType("WITH_TIMEOUT_EXPR")
+    @JvmField val QUOTE_EXPR = BloodElementType("QUOTE_EXPR")
+    @JvmField val HOLE_EXPR = BloodElementType("HOLE_EXPR")
+    @JvmField val SPLICE_EXPR = BloodElementType("SPLICE_EXPR")
+    @JvmField val PINNED_EXPR = BloodElementType("PINNED_EXPR")
+    @JvmField val MOVE_EXPR = BloodElementType("MOVE_EXPR")
+    @JvmField val OLD_SYNTAX_EXPR = BloodElementType("OLD_SYNTAX_EXPR")
+    @JvmField val ERROR_EXPR = BloodElementType("ERROR_EXPR")
+
+    // ---------------------------------------------------------------------
+    // Type annotation AST node
+    // ---------------------------------------------------------------------
+
+    @JvmField val TYPE_EXPR = BloodElementType("TYPE_EXPR")
+
+    // ---------------------------------------------------------------------
     // Keyword tables
     // ---------------------------------------------------------------------
 

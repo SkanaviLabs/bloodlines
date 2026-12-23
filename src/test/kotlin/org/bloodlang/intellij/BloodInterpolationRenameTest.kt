@@ -41,7 +41,7 @@ class BloodInterpolationRenameTest : BloodLightTestCase() {
         val usages = holeUsages(parameter)
         assertEquals(3, usages.size)
         assertTrue(usages.all { it is BloodReferenceExprImpl && it.text == "who" })
-        assertTrue(usages.all { it.parent.node.elementType === T.STRING_HOLE })
+        assertTrue("Every usage must have a STRING_HOLE ancestor", usages.all { isInHole(it) })
         assertTrue(
             "No usage may include dollar or brace delimiters in the reference element",
             usages.all { it.textLength == "who".length && !it.text.contains('$') && !it.text.contains('}') },

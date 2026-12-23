@@ -147,7 +147,7 @@ class BloodInterpolationResolutionTest : BloodLightTestCase() {
         val itemRef = holeRefs().single { it.textRange.startOffset == itemPlus }
         assertTrue(
             "Closure-body reference must live inside the interpolation hole under STRING_HOLE",
-            itemRef.parent.node.elementType === T.STRING_HOLE,
+            generateSequence(itemRef.parent) { it.parent }.any { it.node.elementType === T.STRING_HOLE },
         )
     }
 

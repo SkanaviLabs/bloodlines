@@ -128,6 +128,17 @@ private class BloodParserImpl(private val b: PsiBuilder) {
         return if (idx in 0 until originalText.length) originalText[idx] else null
     }
 
+    /** True when [prefix] appears immediately after the current token (no whitespace). */
+    private fun charsAfterCurrentTokenAre(prefix: String): Boolean {
+        val t = b.tokenText ?: return false
+        val idx = b.currentOffset + t.length
+        if (idx < 0 || idx + prefix.length > originalText.length) return false
+        for (i in prefix.indices) {
+            if (originalText[idx + i] != prefix[i]) return false
+        }
+        return true
+    }
+
     // ---------------------------------------------------------------------
     // File and top level
     // ---------------------------------------------------------------------
@@ -1251,6 +1262,7 @@ private class BloodParserImpl(private val b: PsiBuilder) {
         var afterDot = false
         var first = true
         var pendingNamedArgBlock = false
+        var processedTokens = 0
         var guard = 0
         while (!eof() && guard++ < 2_000_000) {
             val type = tt() ?: return
@@ -1259,7 +1271,14 @@ private class BloodParserImpl(private val b: PsiBuilder) {
             if (type === T.RBRACE && stop.rbrace) return
             if (type === T.RPAREN && stop.rparen) return
             if (type === T.RBRACKET && stop.rbracket) return
-            if (type === T.LBRACE && stop.brace && !headerBraceIsExpression(matchScrutinee)) return
+            if (type === T.LBRACE && stop.brace) {
+                // A shorthand struct literal (`{ x }`) is only a header expression when
+                // the brace follows a path that is itself preceded by header tokens;
+                // this keeps `if cond { x }` (even before `(1)` or `{ ... }`) as the body.
+                val immediatePathContext =
+                    processedTokens >= 2 && prevType === T.IDENTIFIER && prevWasPathLike
+                if (!headerBraceIsExpression(matchScrutinee, immediatePathContext)) return
+            }
             if (stop.comma && type === T.COMMA) return
             if (stop.semicolon && type === T.SEMICOLON) return
             if (stop.fatArrow && type === T.FAT_ARROW) return
@@ -1324,6 +1343,19 @@ private class BloodParserImpl(private val b: PsiBuilder) {
                             exprStart = false
                             afterDot = false
                         }
+                        look(1) == T.COLON && look(2) == T.COLON && look(3) == T.LT &&
+                            charsAfterCurrentTokenAre("::<") &&
+                            hasTypeArgumentListBeforeParen(3) -> {
+                            // Turbofish call (`show::<u64>($hits)`): the callee stays a
+                            // reference; the two `:` tokens of `::` are consumed before
+                            // scanning type arguments (the lexer emits `:`, not a `::` token).
+                            wrapReference()
+                            advance() // first :
+                            advance() // second :
+                            scanExprTypeArguments()
+                            exprStart = false
+                            afterDot = false
+                        }
                         look(1) == T.COLON && !afterDot -> {
                             // Named argument or struct-literal label: not a reference.
                             advance()
@@ -1338,7 +1370,8 @@ private class BloodParserImpl(private val b: PsiBuilder) {
                             exprStart = true
                             afterDot = false
                         }
-                        look(1) == T.LT && hasTypeArgumentListBeforeParen() -> {
+                        look(1) == T.LT && charAfterCurrentToken() == '<' &&
+                            hasTypeArgumentListBeforeParen(1) -> {
                             // Generic call (`f<buf<u8>>(x)`): the callee stays a reference,
                             // type arguments are scanned conservatively as type-only
                             // (type heads contextual, other identifiers unresolved leaves).
@@ -1369,32 +1402,96 @@ private class BloodParserImpl(private val b: PsiBuilder) {
                     first = false
                 }
             }
+            processedTokens++
         }
     }
 
+    private fun isTypeStartToken(type: IElementType?): Boolean = when (type) {
+        T.IDENTIFIER, T.KEYWORD, T.LPAREN, T.LBRACKET -> true
+        else -> false
+    }
+
     /**
-     * Conservative check for an expression turbofish-like call: the current
-     * identifier is followed by a balanced `<...>` generic argument list that
-     * is immediately followed by `(`. Stops at statement/brace boundaries.
+     * Tokens that cannot occur at the top level of a type argument list
+     * (outside nested `()`/`[]`, where const expressions are allowed).
      */
-    private fun hasTypeArgumentListBeforeParen(): Boolean {
-        if (look(1) !== T.LT) return false
-        var depth = 0
-        var k = 1
-        while (k < 2048) {
-            when (look(k)) {
-                T.LT -> depth++
+    private fun isExpressionOnlyInTypeArgs(type: IElementType?): Boolean = when (type) {
+        T.INTEGER, T.FLOAT, T.CHAR, T.STRING, T.RAW_STRING, T.BLOCK_STRING, T.BYTE_STRING, T.C_STRING,
+        T.AMPAMP, T.PIPE_PIPE, T.EQEQ, T.NEQ, T.EQ, T.QUESTION, T.QQ, T.DOLLAR,
+        T.PLUS, T.MINUS, T.STAR, T.SLASH, T.PERCENT, T.AMP, T.PIPE, T.CARET, T.TILDE, T.BANG,
+        T.SHL, T.LE, T.GE,
+        T.PLUS_EQ, T.MINUS_EQ, T.STAR_EQ, T.SLASH_EQ, T.PERCENT_EQ, T.AMP_EQ, T.PIPE_EQ,
+        T.CARET_EQ, T.SHL_EQ, T.SHR_EQ, T.DOTDOT, T.DOTDOT_EQ, T.FAT_ARROW -> true
+        else -> false
+    }
+
+    /**
+     * Conservative check for an expression generic call: the `<` at [ltIndex]
+     * starts a balanced, type-shaped `<...>` list immediately followed by `(`.
+     *
+     * Rejected as type arguments:
+     *  * a first token that cannot start a type (numbers, strings, operators...);
+     *  * expression-only tokens at angle depth > 0 outside nested `()`/`[]`
+     *    (so `a < b && c > (d)`, `a < 328u64 || ... > (x)` are comparisons, while
+     *    `f<[u8; 32]>(x)` is allowed because the literal sits inside `[...]`);
+     *  * mismatched/absent delimiters.
+     *
+     * Callers also require no whitespace between the callee and `<`/`::<`, so
+     * spaced comparisons such as `a < b > (c)` or `f(x < y, z > (w))` are
+     * never mistaken for generics. An unspaced ambiguous spelling like
+     * `a<b>(c)` is still treated as a generic call: missing generic navigation
+     * is preferable to dropping value references, and only unspaced generic
+     * calls are recognised.
+     */
+    private fun hasTypeArgumentListBeforeParen(ltIndex: Int): Boolean {
+        if (look(ltIndex) !== T.LT) return false
+        if (!isTypeStartToken(look(ltIndex + 1))) return false
+        var angleDepth = 0
+        var parenDepth = 0
+        var bracketDepth = 0
+        var k = ltIndex
+        val limit = ltIndex + 2048
+        while (k < limit) {
+            val type = look(k) ?: return false
+            when (type) {
+                T.LT -> angleDepth++
                 T.GT -> {
-                    depth--
-                    if (depth == 0) return look(k + 1) === T.LPAREN
-                    if (depth < 0) return false
+                    if (angleDepth > 1) {
+                        angleDepth--
+                    } else if (angleDepth == 1 && parenDepth == 0 && bracketDepth == 0) {
+                        angleDepth = 0
+                        return look(k + 1) === T.LPAREN
+                    }
+                    // `>` inside nested `()`/`[]` is an operator in a const expression.
                 }
                 T.SHR -> {
-                    depth -= 2
-                    if (depth <= 0) return depth == 0 && look(k + 1) === T.LPAREN
+                    if (angleDepth >= 3) {
+                        angleDepth -= 2
+                    } else if (angleDepth == 2 && parenDepth == 0 && bracketDepth == 0) {
+                        angleDepth = 0
+                        return look(k + 1) === T.LPAREN
+                    } else if (angleDepth == 1 && parenDepth == 0 && bracketDepth == 0) {
+                        return false
+                    }
+                    // Shift inside nested `()`/`[]` or nested generic close: ignore.
                 }
-                T.SEMICOLON, T.LBRACE, T.RBRACE, T.EQ, null -> return false
-                else -> {}
+                T.LPAREN -> parenDepth++
+                T.RPAREN -> {
+                    if (parenDepth == 0) return false
+                    parenDepth--
+                }
+                T.LBRACKET -> bracketDepth++
+                T.RBRACKET -> {
+                    if (bracketDepth == 0) return false
+                    bracketDepth--
+                }
+                T.SEMICOLON -> if (bracketDepth == 0 && parenDepth == 0) return false
+                T.LBRACE, T.RBRACE, T.EQ -> return false
+                else -> {
+                    if (angleDepth > 0 && parenDepth == 0 && bracketDepth == 0 &&
+                        isExpressionOnlyInTypeArgs(type)
+                    ) return false
+                }
             }
             k++
         }
@@ -1410,6 +1507,8 @@ private class BloodParserImpl(private val b: PsiBuilder) {
     private fun scanExprTypeArguments() {
         if (!at(T.LT)) return
         var depth = 0
+        var parenDepth = 0
+        var bracketDepth = 0
         var guard = 0
         while (!eof() && guard++ < 200_000) {
             val type = tt() ?: return
@@ -1428,10 +1527,30 @@ private class BloodParserImpl(private val b: PsiBuilder) {
                     advance()
                     if (depth <= 0) return
                 }
+                T.LPAREN -> {
+                    parenDepth++
+                    advance()
+                }
+                T.RPAREN -> {
+                    if (parenDepth > 0) parenDepth--
+                    advance()
+                }
+                T.LBRACKET -> {
+                    bracketDepth++
+                    advance()
+                }
+                T.RBRACKET -> {
+                    if (bracketDepth > 0) bracketDepth--
+                    advance()
+                }
                 T.IDENTIFIER -> {
                     if (text() in T.TYPE_HEAD_WORDS) wrapContextual() else advance()
                 }
-                T.LBRACE, T.RBRACE, T.SEMICOLON -> return
+                T.SEMICOLON -> {
+                    if (bracketDepth == 0 && parenDepth == 0) return
+                    advance()
+                }
+                T.LBRACE, T.RBRACE -> return
                 else -> advance()
             }
         }
@@ -1440,22 +1559,69 @@ private class BloodParserImpl(private val b: PsiBuilder) {
     /**
      * True when a `{` inside a control-flow header (where `Stop.brace` is set)
      * is part of the header expression — a trailing closure or struct literal —
-     * rather than the body brace. Conservative: the brace must look like a
-     * closure/struct literal and the matching `}` must be followed by a token
-     * continuing the header expression. `match` scrutinees additionally require
-     * another `{` because match arms themselves contain `=>`.
+     * rather than the body brace.
+     *
+     *  * A fat-arrow brace is a closure/arms body and needs a continuation token.
+     *    For a `match` scrutinee it is only the scrutinee closure when the next
+     *    brace has a top-level `=>` too (that next brace is the arm list);
+     *    otherwise the current brace is the match arms and must stop the
+     *    scrutinee. This keeps `if match x { A => ..., .Some(v) => ... } { body }`
+     *    from treating the arms as a closure.
+     *  * An explicit struct literal (`{ x: 1 }`, `{ .. }`, `.{ x: 1 }`) keeps the
+     *    previous continuation rules.
+     *  * A shorthand struct literal (`{ x }`, `{ x, y }`) is only accepted for
+     *    non-`match` headers when a real body brace follows and the brace has
+     *    immediate path context (`if cond Type { x } { body }`), so a body like
+     *    `if cond { x }` followed by `(1)` or `{ ... }` stays the body.
+     *  * Struct-literal `match` scrutinees keep the previous behaviour.
      */
-    private fun headerBraceIsExpression(matchScrutinee: Boolean): Boolean {
+    private fun headerBraceIsExpression(matchScrutinee: Boolean, immediatePathContext: Boolean): Boolean {
         if (!at(T.LBRACE)) return false
-        if (!hasTopLevelFatArrowInCurrentBrace() && !looksLikeStructLiteral()) return false
+        val fatArrow = hasTopLevelFatArrowInCurrentBrace()
+        val structLiteral = !fatArrow && looksLikeStructLiteral()
+        if (!fatArrow && !structLiteral) return false
         val close = matchingBraceOffset() ?: return false
         val after = look(close + 1) ?: return false
-        if (after === T.LBRACE) return true
-        if (matchScrutinee) return false
-        return when (after) {
-            T.DOT, T.LPAREN, T.LBRACKET, T.QUESTION, T.QQ,
-            T.AMPAMP, T.PIPE_PIPE, T.PLUS, T.MINUS, T.STAR, T.SLASH, T.PERCENT,
-            T.EQEQ, T.NEQ, T.LT, T.LE, T.GT, T.GE, T.CARET, T.AMP, T.PIPE -> true
+
+        if (matchScrutinee) {
+            if (after !== T.LBRACE) return false
+            if (fatArrow) {
+                // Scrutinee closure followed by the real arm list only when the next
+                // brace also has a top-level `=>`; otherwise this brace is the arms.
+                return hasTopLevelFatArrowInBraceAt(close + 1)
+            }
+            return true // struct-literal scrutinee (explicit or shorthand)
+        }
+
+        if (fatArrow) {
+            return after === T.LBRACE || isHeaderContinuation(after)
+        }
+
+        if (looksLikeExplicitStructLiteral()) {
+            return after === T.LBRACE || isHeaderContinuation(after)
+        }
+
+        // Shorthand struct literal: require a following body brace and a path-like
+        // token that is not the first token of the header (`if cond Type { x } { body }`).
+        return after === T.LBRACE && immediatePathContext
+    }
+
+    private fun isHeaderContinuation(type: IElementType): Boolean = when (type) {
+        T.DOT, T.LPAREN, T.LBRACKET, T.QUESTION, T.QQ,
+        T.AMPAMP, T.PIPE_PIPE, T.PLUS, T.MINUS, T.STAR, T.SLASH, T.PERCENT,
+        T.EQEQ, T.NEQ, T.LT, T.LE, T.GT, T.GE, T.CARET, T.AMP, T.PIPE -> true
+        else -> false
+    }
+
+    /** Explicit, unambiguous struct-literal field syntax (no bare shorthand field). */
+    private fun looksLikeExplicitStructLiteral(): Boolean {
+        if (!at(T.LBRACE)) return false
+        val t1 = look(1) ?: return false
+        val t2 = look(2)
+        return when (t1) {
+            T.DOTDOT -> true
+            T.IDENTIFIER -> t2 === T.COLON
+            T.DOT -> t2 === T.IDENTIFIER && look(3) === T.COLON
             else -> false
         }
     }
@@ -1978,10 +2144,17 @@ private class BloodParserImpl(private val b: PsiBuilder) {
     }
 
     /** True when the current `{ ... }` contains a `=>` at its own brace depth. */
-    private fun hasTopLevelFatArrowInCurrentBrace(): Boolean {
+    private fun hasTopLevelFatArrowInCurrentBrace(): Boolean = hasTopLevelFatArrowInBraceAt(0)
+
+    /**
+     * True when the `{` token at lookahead index [braceIndex] contains a `=>`
+     * at its own brace depth (`look(0)` is the current token).
+     */
+    private fun hasTopLevelFatArrowInBraceAt(braceIndex: Int): Boolean {
         var depth = 0
-        var k = 1
-        while (k < 20_000) {
+        var k = braceIndex + 1
+        val limit = braceIndex + 20_000
+        while (k < limit) {
             val type = look(k) ?: return false
             when (type) {
                 T.LBRACE -> depth++

@@ -37,7 +37,7 @@ object BloodTypes {
     @JvmField val FLOAT = BloodTokenType("FLOAT")
     @JvmField val CHAR = BloodTokenType("CHAR")
 
-    /** Ordinary `"..."` string (single line, may contain `$name` / `${expr}` interpolation). */
+    /** Ordinary `"..."` string (may contain literal newlines and `$name` / `${expr}` interpolation). */
     @JvmField val STRING = BloodTokenType("STRING")
 
     /** Raw string `r"..."` or `r#"..."#` (verbatim, no escapes or interpolation; may span lines). */
@@ -66,6 +66,8 @@ object BloodTypes {
     @JvmField val RBRACKET = BloodTokenType("RBRACKET")
     @JvmField val DOT = BloodTokenType("DOT")
     @JvmField val DOTDOT = BloodTokenType("DOTDOT")
+
+    /** `..=`: accepted by the installed v0.0.19 language material; kept as an editor token. */
     @JvmField val DOTDOT_EQ = BloodTokenType("DOTDOT_EQ")
     @JvmField val ELLIPSIS = BloodTokenType("ELLIPSIS")
     @JvmField val COMMA = BloodTokenType("COMMA")
@@ -100,6 +102,9 @@ object BloodTypes {
     @JvmField val SHL = BloodTokenType("SHL")
     @JvmField val SHR = BloodTokenType("SHR")
 
+    // Compound-assignment spellings are deliberately grouped as editor-level
+    // tokens for highlighting (like DOTDOT_EQ above); they are not a claim
+    // about exact compiler token boundaries.
     @JvmField val PLUS_EQ = BloodTokenType("PLUS_EQ")
     @JvmField val MINUS_EQ = BloodTokenType("MINUS_EQ")
     @JvmField val STAR_EQ = BloodTokenType("STAR_EQ")

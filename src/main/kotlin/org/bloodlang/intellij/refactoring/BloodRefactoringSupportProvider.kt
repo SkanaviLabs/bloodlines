@@ -5,18 +5,16 @@ import com.intellij.psi.PsiElement
 import org.bloodlang.intellij.psi.BloodNamedElementImpl
 
 /**
- * Refactoring capabilities for Blood. Only rename of named declarations
- * (top-level items, parameters, type parameters and pattern binders) is
- * offered; safe delete and extract refactorings are intentionally omitted.
- *
- * Companion declarations (`fn Line.price`) are excluded: their value-receiver
- * call sites (`line.price()`) are intentionally unresolved, so in-place rename
- * must not be offered for them.
+ * Refactoring capabilities for Blood. Rename is offered for named declarations
+ * (top-level items, companions and qualified layers, struct fields, enum
+ * variants, trait/service/layer operations, parameters, type parameters and
+ * pattern binders). Safe delete and extract refactorings are handled
+ * separately.
  */
 class BloodRefactoringSupportProvider : RefactoringSupportProvider() {
 
     override fun isInplaceRenameAvailable(element: PsiElement, context: PsiElement?): Boolean =
-        element is BloodNamedElementImpl && !element.isCompanion
+        element is BloodNamedElementImpl && element.nameIdentifier != null
 
     override fun isSafeDeleteAvailable(element: PsiElement): Boolean = false
 }

@@ -7,6 +7,7 @@ import com.intellij.psi.util.PsiTreeUtil
 import org.bloodlang.intellij.BloodTypes as T
 import org.bloodlang.intellij.psi.BloodNamedElementImpl
 import org.bloodlang.intellij.psi.BloodReferenceExprImpl
+import org.bloodlang.intellij.psi.BloodVariantPayloadKind
 import java.io.File
 
 /**
@@ -133,7 +134,7 @@ class BloodParserTest : BloodLightTestCase() {
         assertEquals(listOf("pub", "fails", "is", "in", "try", "catch"), contextual)
     }
 
-    fun testFieldsVariantsAndLabelsAreNotNamedOrReferenced() {
+    fun testFieldsVariantsAreNamedAndLabelsStayUnreferenced() {
         val code = """
             struct Line {
                 sku: str
@@ -152,31 +153,181 @@ class BloodParserTest : BloodLightTestCase() {
         val file = configure(code)
         assertNoErrors(file)
 
-        // Fields and variants are parsed as composites but are not renameable named elements.
-        val fieldNames = PsiTreeUtil.findChildrenOfType(file, com.intellij.extapi.psi.ASTWrapperPsiElement::class.java)
-            .filter { it.node.elementType === T.FIELD_DECL }
-            .map { it.text }
-        assertEquals(4, fieldNames.size)
-        val variantNames = PsiTreeUtil.findChildrenOfType(file, com.intellij.extapi.psi.ASTWrapperPsiElement::class.java)
-            .filter { it.node.elementType === T.VARIANT_DECL }
-            .map { it.text.substringBefore(" ").substringBefore("{") }
-        assertEquals(listOf("Empty", "Rect"), variantNames)
+        val named = namedElements(file)
+        val fields = named.filter { it.kind === T.FIELD_DECL }
+        assertEquals(listOf("sku", "qty", "w", "h"), fields.map { it.name })
+        val variants = named.filter { it.kind === T.VARIANT_DECL }
+        assertEquals(listOf("Empty", "Rect"), variants.map { it.name })
 
-        val namedNames = namedElements(file).map { it.name }
-        for (notNamed in listOf("qty", "Empty", "Rect", "w", "h")) {
-            assertTrue("$notNamed must not be a named element, got $namedNames", !namedNames.contains(notNamed))
-        }
-        assertTrue(namedNames.contains("Line"))
-        assertTrue(namedNames.contains("Shape"))
-        assertTrue(namedNames.contains("sku"))
-        assertTrue(namedNames.contains("l"))
-
-        // Struct-literal field labels (`sku:` and `qty:`) are plain leaves, not references;
-        // the shorthand value (`sku` after the colon) is a reference to the local.
+        // Struct-literal field labels remain plain leaves; the shorthand value is a
+        // reference to the local `sku`.
         val refTexts = references(file).map { it.text }
         assertEquals(1, refTexts.count { it == "sku" })
         assertTrue(refTexts.contains("Line"))
         assertTrue(refTexts.contains("l"))
+
+        // Field metadata is exposed for navigation and semantic inference.
+        val qty = fields.first { it.name == "qty" }
+        assertEquals("Line", qty.memberOwnerName)
+        assertEquals(T.STRUCT_DECL, qty.memberOwnerKind)
+        assertEquals("Line", qty.enclosingTypeName)
+        assertEquals("Line.qty", qty.qualifiedMemberName)
+        assertEquals("u64", qty.typeText)
+        assertEquals(3, qty.typeRange?.length)
+
+        val rect = variants.first { it.name == "Rect" }
+        assertEquals("Shape", rect.memberOwnerName)
+        assertEquals(BloodVariantPayloadKind.STRUCT, rect.variantPayloadKind)
+        assertEquals(listOf("w", "h"), rect.variantFields.map { it.name })
+        assertEquals(listOf("Shape", "Rect"), rect.variantFields.first().memberOwnerPath)
+    }
+
+    fun testStructFieldRawIdentifierAndVisibilityMetadata() {
+        val code = """
+            namespace shop
+            struct Line {
+                pub sku: str
+                priv qty: u64 = 1
+                r#type: usize
+            }
+        """.trimIndent()
+        val file = configure(code)
+        assertNoErrors(file)
+
+        val fields = namedElements(file).filter { it.kind === T.FIELD_DECL }
+        assertEquals(3, fields.size)
+        val sku = fields.first { it.name == "sku" }
+        assertFalse(sku.isPrivateDeclaration)
+        assertEquals("str", sku.typeText)
+        val qty = fields.first { it.name == "qty" }
+        assertTrue(qty.isPrivateDeclaration)
+        assertEquals("u64", qty.typeText)
+        val rawType = fields.first { it.name == "type" }
+        assertEquals("r#type", rawType.nameIdentifier?.text)
+        assertEquals("type", rawType.semanticName)
+        assertEquals("usize", rawType.typeText)
+
+        val model = ReadAction.compute<org.bloodlang.intellij.resolve.BloodFileModel, RuntimeException> {
+            org.bloodlang.intellij.resolve.BloodFileModel.get(file)
+        }
+        val fieldDecls = model.members.filter { it.isField }
+        assertEquals(setOf("sku", "qty", "type"), fieldDecls.map { it.name }.toSet())
+        assertEquals("shop.Line.qty", fieldDecls.first { it.name == "qty" }.qualifiedName)
+        assertEquals(1, model.membersNamed("sku").size)
+        assertEquals(1, model.membersNamed("qty").size)
+        assertEquals(1, model.membersNamed("type").size)
+        val line = model.topLevel.single { it.name == "Line" }.element
+        assertEquals(3, model.membersOwnedBy(line).size)
+    }
+
+    fun testEnumVariantPayloadMetadata() {
+        val code = """
+            namespace shapes
+            enum Status {
+                Open
+                Paid { at: u64, note: str = "" }
+                Pt(u64, Option<u64>)
+                Closed = 3
+            }
+        """.trimIndent()
+        val file = configure(code)
+        assertNoErrors(file)
+
+        val variants = namedElements(file).filter { it.kind === T.VARIANT_DECL }
+        assertEquals(listOf("Open", "Paid", "Pt", "Closed"), variants.map { it.name })
+        val open = variants.first { it.name == "Open" }
+        assertEquals(BloodVariantPayloadKind.UNIT, open.variantPayloadKind)
+        val paid = variants.first { it.name == "Paid" }
+        assertEquals(BloodVariantPayloadKind.STRUCT, paid.variantPayloadKind)
+        assertEquals(2, paid.variantFieldCount)
+        assertEquals(listOf("at", "note"), paid.variantFields.map { it.name })
+        assertEquals(listOf("u64", "str"), paid.variantFields.map { it.typeText })
+        assertEquals("Paid", paid.variantFields.first().memberOwnerName)
+        assertEquals(T.VARIANT_DECL, paid.variantFields.first().memberOwnerKind)
+        assertEquals("Status", paid.variantFields.first().enclosingTypeName)
+        val pt = variants.first { it.name == "Pt" }
+        assertEquals(BloodVariantPayloadKind.TUPLE, pt.variantPayloadKind)
+        assertEquals(listOf("u64", "Option<u64>"), pt.variantTupleTypeTexts)
+        assertEquals(2, pt.variantFieldCount)
+        assertEquals(BloodVariantPayloadKind.UNIT, variants.first { it.name == "Closed" }.variantPayloadKind)
+
+        val model = ReadAction.compute<org.bloodlang.intellij.resolve.BloodFileModel, RuntimeException> {
+            org.bloodlang.intellij.resolve.BloodFileModel.get(file)
+        }
+        val status = model.topLevel.single { it.name == "Status" }.element
+        assertEquals(listOf("Open", "Paid", "Pt", "Closed"), status.variants.map { it.name })
+        val statusMembers = model.membersOwnedBy(status)
+        assertEquals(listOf("Open", "Paid", "Pt", "Closed"), statusMembers.map { it.name })
+        assertTrue(statusMembers.all { it.ownerName == "Status" && it.ownerKind === T.ENUM_DECL })
+        assertEquals("shapes.Status.Paid.at", model.membersNamed("at").single().qualifiedName)
+    }
+
+    fun testTraitServiceAndLayerOperationsAreNamedWithOwnerAndReturnType() {
+        val code = """
+            namespace effects
+            pub trait Priced {
+                fn price(x: Self) -> u64;
+                fn r#type(y: Box<u64>) -> Vec<u64> needs { S } fails { E };
+            }
+            pub service Greeter default Greeter.Plain {
+                fn greet(name: str) -> str;
+            }
+            pub layer Greeter.Plain: Greeter {
+                fn greet(name: str) -> str { "hi $name" }
+            }
+        """.trimIndent()
+        val file = configure(code)
+        assertNoErrors(file)
+
+        val ops = namedElements(file).filter { it.kind === T.OP_DECL }
+        assertEquals(4, ops.size)
+        val price = ops.first { it.name == "price" }
+        assertEquals("Priced", price.memberOwnerName)
+        assertEquals(T.TRAIT_DECL, price.memberOwnerKind)
+        assertEquals("Priced", price.enclosingTypeName)
+        assertEquals("Priced.price", price.qualifiedMemberName)
+        assertEquals("u64", price.returnTypeText)
+        assertEquals(listOf("x"), price.parameters.map { it.name })
+        assertNotNull(price.returnTypeRange)
+        val rawOp = ops.first { it.name == "type" }
+        assertEquals("r#type", rawOp.nameIdentifier?.text)
+        assertEquals("Vec<u64>", rawOp.returnTypeText)
+        val rawParam = namedElements(file).first { it.kind === T.PARAM && it.name == "y" }
+        assertEquals("Box<u64>", rawParam.typeText)
+        assertTrue(ops.any { it.memberOwnerKind === T.SERVICE_DECL && it.name == "greet" })
+        assertTrue(ops.any { it.memberOwnerKind === T.LAYER_DECL && it.name == "greet" && it.memberOwnerName == "Plain" })
+
+        val layerGreet = ops.first { it.memberOwnerKind === T.LAYER_DECL }
+        assertEquals("Greeter.Plain.greet", layerGreet.qualifiedMemberName)
+        assertEquals("Greeter.Plain.greet", layerGreet.memberOwnerPath.joinToString(".") + ".greet")
+
+        val model = ReadAction.compute<org.bloodlang.intellij.resolve.BloodFileModel, RuntimeException> {
+            org.bloodlang.intellij.resolve.BloodFileModel.get(file)
+        }
+        val pt = model.membersNamed("price").single()
+        assertEquals("u64", pt.returnTypeText)
+        assertEquals("effects.Priced.price", pt.qualifiedName)
+        val greetDecls = model.membersNamed("greet")
+        assertEquals(2, greetDecls.size)
+        assertEquals(setOf(T.SERVICE_DECL, T.LAYER_DECL), greetDecls.mapNotNull { it.ownerKind }.toSet())
+    }
+
+    fun testImplOperationOwnerMetadata() {
+        val code = """
+            trait Priced { fn price(x: Self) -> u64; }
+            struct Line { qty: u64 }
+            impl Priced for Line {
+                fn price(x: Line) -> u64 { x.qty }
+            }
+        """.trimIndent()
+        val file = configure(code)
+        assertNoErrors(file)
+        val ops = namedElements(file).filter { it.kind === T.OP_DECL }
+        assertEquals(2, ops.size)
+        val implOp = ops.first { it.memberOwnerKind === T.IMPL_DECL }
+        assertEquals("price", implOp.name)
+        assertEquals("u64", implOp.returnTypeText)
+        assertEquals("price", implOp.qualifiedMemberName)
     }
 
     fun testPrivateModifierMarksDeclarationPrivate() {

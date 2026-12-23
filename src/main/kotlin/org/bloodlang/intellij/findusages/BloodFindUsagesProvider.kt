@@ -18,9 +18,9 @@ import org.bloodlang.intellij.psi.BloodNamedElementImpl
  * name (`region`), so find usages and rename find raw-identifier occurrences
  * as well.
  *
- * Companion declarations (`fn Line.price`) are excluded from Find Usages:
- * value-receiver calls (`line.price()`) are intentionally unresolved without
- * type inference, so a search could not report every usage.
+ * Named declarations include top-level items, companions and qualified layers,
+ * struct fields, enum variants, trait/service/layer/impl operations, and local
+ * bindings. Member declarations are searchable once references resolve to them.
  */
 class BloodFindUsagesProvider : FindUsagesProvider {
 
@@ -28,13 +28,13 @@ class BloodFindUsagesProvider : FindUsagesProvider {
         DefaultWordsScanner(BloodLexer(), T.IDENTIFIER_SET, T.COMMENT_SET, T.STRING_LITERAL_SET)
 
     override fun canFindUsagesFor(element: PsiElement): Boolean =
-        element is BloodNamedElementImpl && !element.isCompanion
+        element is BloodNamedElementImpl && element.nameIdentifier != null
 
     override fun getHelpId(element: PsiElement): String = "blood.findUsages"
 
     override fun getType(element: PsiElement): String {
-        val kind = (element as? BloodNamedElementImpl)?.kind ?: return ""
-        return when (kind) {
+        val named = element as? BloodNamedElementImpl ?: return ""
+        return when (named.kind) {
             T.FN_DECL -> "function"
             T.STRUCT_DECL -> "struct"
             T.ENUM_DECL -> "enum"
@@ -44,6 +44,9 @@ class BloodFindUsagesProvider : FindUsagesProvider {
             T.SERVICE_DECL -> "service"
             T.LAYER_DECL -> "layer"
             T.BUNDLE_DECL -> "bundle"
+            T.FIELD_DECL -> "field"
+            T.VARIANT_DECL -> "enum variant"
+            T.OP_DECL -> "operation"
             T.PARAM -> "parameter"
             T.TYPE_PARAM -> "type parameter"
             T.BINDER -> "variable"

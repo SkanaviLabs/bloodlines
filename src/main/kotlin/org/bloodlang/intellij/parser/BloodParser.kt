@@ -17,8 +17,10 @@ import org.bloodlang.intellij.BloodTypes as T
  *  * wraps top-level declarations, signatures, fields and variants in named
  *    composite nodes,
  *  * creates named elements for functions/types/consts/traits/services/layers/
- *    bundles, parameters, type parameters and pattern binders (`let`, `for`,
- *    `loop`, match/catch arms, `if`/`while ... is`, closure parameters),
+ *    bundles, struct fields, enum variants, trait/service/layer/impl
+ *    operations, parameters, type parameters and pattern binders (`let`, `for`,
+ *    `loop`, match/catch arms, `if`/`while ... is`, destructuring parameters and
+ *    closure parameters),
  *  * wraps every identifier usage in a `REFERENCE_EXPR` node except member
  *    names without a type-resolved receiver, field/argument labels, attribute
  *    arguments and contextual keywords,
@@ -328,16 +330,10 @@ private class BloodParserImpl(private val b: PsiBuilder) {
         if (at(T.LBRACE)) parseBlock() else if (at(T.SEMICOLON)) advance()
     }
 
-    /** Trait/service/layer operation. Not a named element: method dispatch needs type information. */
+    /** Trait/service/layer/impl operation declaration: a named member element. */
     private fun parseOpInto() {
         advance() // fn
-        if (atIdent()) {
-            advance()
-            while (at(T.DOT) && look(1) == T.IDENTIFIER) {
-                advance()
-                advance()
-            }
-        }
+        parseDeclNamePath()
         if (at(T.LT)) parseTypeParamList()
         if (at(T.LPAREN)) parseParamList()
         parseSignatureTail()
@@ -423,6 +419,47 @@ private class BloodParserImpl(private val b: PsiBuilder) {
         list.done(T.PARAM_LIST)
     }
 
+    /**
+     * True when the tokens at the current position start a destructuring
+     * parameter pattern rather than a plain parameter name:
+     * `(a, b)`, `[a, b]`, `{ x, y }`, `Point { x, y }`, `Some(v)`,
+     * `Option.Some(v)`, `.Some(v)` or an alternative pattern.
+     */
+    private fun atParameterPatternStart(): Boolean {
+        if (at(T.LPAREN) || at(T.LBRACE) || at(T.LBRACKET)) return true
+        if (at(T.DOT) && look(1) == T.IDENTIFIER) return true
+        if (!atIdent()) return false
+        return when (look(1)) {
+            T.LBRACE, T.LPAREN, T.PIPE -> true
+            T.DOT -> look(2) == T.IDENTIFIER
+            else -> false
+        }
+    }
+
+    /**
+     * Parses a destructuring parameter pattern and its optional `: Type`
+     * annotation into an unnamed [T.PARAM] wrapper. The wrapper is not a named
+     * element itself; each identifier binder inside the pattern is a [T.BINDER]
+     * named element scoped to the owning declaration (or closure).
+     */
+    private fun parseDestructuringParam(stopAtFatArrow: Boolean) {
+        val p = mark()
+        parsePattern(bindingAllowed = true, matchLike = false, braceMode = BraceMode.Always)
+        if (at(T.COLON)) {
+            advance()
+            scanType(
+                stopAtComma = true,
+                stopAtRparen = true,
+                stopAtFatArrow = stopAtFatArrow,
+                stopAtClauses = false,
+                stopAtNewline = false,
+                stopAtAssign = false,
+                stopAtBrace = stopAtFatArrow.not(),
+            )
+        }
+        p.done(T.PARAM)
+    }
+
     private fun parseSingleParam() {
         if (at(T.AT)) parseAttribute()
         while (atKeyword("mut") || atKeyword("move") || atKeyword("view")) advance()
@@ -432,6 +469,13 @@ private class BloodParserImpl(private val b: PsiBuilder) {
                 if (at(T.COLON)) {
                     advance()
                     scanType(stopAtComma = true, stopAtRparen = true, stopAtClauses = false, stopAtNewline = false)
+                }
+            }
+            atParameterPatternStart() -> {
+                parseDestructuringParam(stopAtFatArrow = false)
+                if (at(T.EQ)) {
+                    advance()
+                    scanExpr(Stop(newline = false, comma = true, brace = false, letElse = false, semicolon = false))
                 }
             }
             atIdent() -> {
@@ -452,16 +496,6 @@ private class BloodParserImpl(private val b: PsiBuilder) {
             }
             atKeyword("_") -> {
                 advance()
-                if (at(T.COLON)) {
-                    advance()
-                    scanType(stopAtComma = true, stopAtRparen = true, stopAtClauses = false, stopAtNewline = false)
-                }
-            }
-            at(T.LPAREN) -> {
-                // Destructuring parameter: its binders are intentionally given no scope.
-                val p = mark()
-                parsePattern(bindingAllowed = true, matchLike = false, braceMode = BraceMode.Always)
-                p.done(T.PATTERN)
                 if (at(T.COLON)) {
                     advance()
                     scanType(stopAtComma = true, stopAtRparen = true, stopAtClauses = false, stopAtNewline = false)
@@ -834,9 +868,7 @@ private class BloodParserImpl(private val b: PsiBuilder) {
             val f = mark()
             while (atContextual("pub") || atContextual("priv") || atKeyword("priv")) wrapContextual()
             if (atIdent()) {
-                // Field name: plain leaf. Fields are parsed for structure but are
-                // deliberately not exposed as renameable named elements (see README).
-                advance()
+                wrapName()
                 if (at(T.COLON)) {
                     advance()
                     scanType(
@@ -905,8 +937,7 @@ private class BloodParserImpl(private val b: PsiBuilder) {
             val before = b.currentOffset
             if (atIdent()) {
                 val v = mark()
-                // Variant name: plain leaf (variants are not renameable named elements).
-                advance()
+                wrapName()
                 when {
                     at(T.LPAREN) -> scanTuplePayload()
                     at(T.LBRACE) -> parseStructFields()
@@ -1159,7 +1190,19 @@ private class BloodParserImpl(private val b: PsiBuilder) {
                     parseOpInto()
                     m.done(T.OP_DECL)
                 }
-                atContextual("pub") || atContextual("priv") || atKeyword("priv") -> wrapContextual()
+                atContextual("pub") || atContextual("priv") || atKeyword("priv") -> {
+                    // Modifiers belong to the operation when an `fn` follows.
+                    val m = mark()
+                    while (atContextual("pub") || atContextual("priv") || atKeyword("priv")) {
+                        wrapContextual()
+                    }
+                    if (atKeyword("fn")) {
+                        parseOpInto()
+                        m.done(T.OP_DECL)
+                    } else {
+                        m.drop()
+                    }
+                }
                 atContextual("type") || atKeyword("const") -> {
                     wrapContextualOrKeyword()
                     while (!eof() && !at(T.RBRACE) && !at(T.SEMICOLON) && !newlineBeforeCurrent()) {
@@ -1297,13 +1340,13 @@ private class BloodParserImpl(private val b: PsiBuilder) {
                     first = false
                 }
                 type === T.LPAREN -> {
-                    parseParenContent()
+                    parseParenContent(conditionMode)
                     exprStart = false
                     afterDot = false
                     first = false
                 }
                 type === T.LBRACKET -> {
-                    parseBracketContent()
+                    parseBracketContent(conditionMode)
                     exprStart = false
                     afterDot = false
                     first = false
@@ -1653,7 +1696,7 @@ private class BloodParserImpl(private val b: PsiBuilder) {
         else -> false
     }
 
-    private fun parseParenContent() {
+    private fun parseParenContent(conditionMode: Boolean = false) {
         if (!at(T.LPAREN)) return
         advance() // (
         var guard = 0
@@ -1666,6 +1709,7 @@ private class BloodParserImpl(private val b: PsiBuilder) {
             val before = b.currentOffset
             scanExpr(
                 Stop(newline = false, comma = false, brace = false, letElse = false, semicolon = false),
+                conditionMode = conditionMode,
                 argumentContext = true,
             )
             if (at(T.RPAREN)) {
@@ -1676,7 +1720,7 @@ private class BloodParserImpl(private val b: PsiBuilder) {
         }
     }
 
-    private fun parseBracketContent() {
+    private fun parseBracketContent(conditionMode: Boolean = false) {
         if (!at(T.LBRACKET)) return
         advance() // [
         var guard = 0
@@ -1687,7 +1731,10 @@ private class BloodParserImpl(private val b: PsiBuilder) {
             }
             if (at(T.RBRACE)) return
             val before = b.currentOffset
-            scanExpr(Stop(newline = false, comma = false, brace = false, letElse = false, semicolon = false, rbracket = true))
+            scanExpr(
+                Stop(newline = false, comma = false, brace = false, letElse = false, semicolon = false, rbracket = true),
+                conditionMode = conditionMode,
+            )
             if (at(T.RBRACKET)) {
                 advance()
                 return
@@ -2255,6 +2302,7 @@ private class BloodParserImpl(private val b: PsiBuilder) {
                         stopAtBrace = false, stopAtComma = false,
                     )
                 }
+                atParameterPatternStart() -> parseDestructuringParam(stopAtFatArrow = true)
                 type === T.IDENTIFIER -> {
                     declareBinder()
                     if (at(T.COLON)) {
@@ -2293,30 +2341,29 @@ private class BloodParserImpl(private val b: PsiBuilder) {
             }
             val before = b.currentOffset
             while (atKeyword("mut") || atKeyword("move") || atKeyword("view")) advance()
-            if (atIdent()) {
-                declareBinder()
-                if (at(T.COLON)) {
-                    advance()
-                    scanType(
-                        stopAtComma = true, stopAtRparen = true, stopAtNewline = false,
-                        stopAtClauses = false, stopAtBrace = false,
-                    )
+            when {
+                atParameterPatternStart() -> parseDestructuringParam(stopAtFatArrow = false)
+                atIdent() -> {
+                    declareBinder()
+                    if (at(T.COLON)) {
+                        advance()
+                        scanType(
+                            stopAtComma = true, stopAtRparen = true, stopAtNewline = false,
+                            stopAtClauses = false, stopAtBrace = false,
+                        )
+                    }
                 }
-            } else if (atKeyword("_")) {
-                advance()
-                if (at(T.COLON)) {
+                atKeyword("_") -> {
                     advance()
-                    scanType(
-                        stopAtComma = true, stopAtRparen = true, stopAtNewline = false,
-                        stopAtClauses = false, stopAtBrace = false,
-                    )
+                    if (at(T.COLON)) {
+                        advance()
+                        scanType(
+                            stopAtComma = true, stopAtRparen = true, stopAtNewline = false,
+                            stopAtClauses = false, stopAtBrace = false,
+                        )
+                    }
                 }
-            } else if (at(T.LPAREN)) {
-                val p = mark()
-                parsePattern(bindingAllowed = true, matchLike = false, braceMode = BraceMode.Always)
-                p.done(T.PATTERN)
-            } else {
-                advance()
+                else -> advance()
             }
             if (b.currentOffset == before && !at(T.RPAREN)) advance()
         }

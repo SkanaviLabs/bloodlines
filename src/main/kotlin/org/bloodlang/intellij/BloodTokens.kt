@@ -136,7 +136,7 @@ object BloodTypes {
     /** An identifier usage; owns a [org.bloodlang.intellij.resolve.BloodReference]. */
     @JvmField val REFERENCE_EXPR = BloodElementType("REFERENCE_EXPR")
 
-    /** A pattern in a position where its binders have no usable scope. */
+    /** A pattern in an expression where its binders have no branch/body scope. */
     @JvmField val PATTERN = BloodElementType("PATTERN")
 
     @JvmField val FN_DECL = BloodElementType("FN_DECL")
@@ -227,8 +227,11 @@ object BloodTypes {
         SERVICE_DECL, LAYER_DECL, BUNDLE_DECL,
     )
 
+    /** Member declarations that are named, renameable elements. */
+    @JvmField val MEMBER_NAMED_TYPES: Set<IElementType> = setOf(FIELD_DECL, VARIANT_DECL, OP_DECL)
+
     /** Types of all PSI nodes backed by a named element. */
-    @JvmField val NAMED_TYPES: Set<IElementType> = TOP_LEVEL_NAMED_TYPES + setOf(PARAM, TYPE_PARAM, BINDER)
+    @JvmField val NAMED_TYPES: Set<IElementType> = TOP_LEVEL_NAMED_TYPES + MEMBER_NAMED_TYPES + setOf(PARAM, TYPE_PARAM, BINDER)
 
     /** Declarations that can own parameters and type parameters. */
     @JvmField val DECL_OWNER_TYPES: Set<IElementType> = TOP_LEVEL_NAMED_TYPES + setOf(OP_DECL, IMPL_DECL, TEST_DECL)

@@ -1,5 +1,6 @@
 package org.bloodlang.intellij.resolve
 
+import com.intellij.openapi.util.TextRange
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
 import com.intellij.psi.tree.IElementType
@@ -8,6 +9,7 @@ import com.intellij.psi.util.CachedValuesManager
 import org.bloodlang.intellij.BloodTypes as T
 import org.bloodlang.intellij.psi.BloodFile
 import org.bloodlang.intellij.psi.BloodNamedElementImpl
+import org.bloodlang.intellij.psi.BloodVariantPayloadKind
 
 /** A top-level Blood declaration as seen by name resolution. */
 class BloodTopLevelDecl(
@@ -49,6 +51,39 @@ class BloodLocalBinding(
 )
 
 /**
+ * A member declaration (struct field, enum variant or trait/service/layer/impl
+ * operation) with its owner and declaration metadata for semantic inference.
+ */
+class BloodMemberDecl(
+    val element: BloodNamedElementImpl,
+    /** Semantic name (raw identifiers lose their `r#` prefix). */
+    val name: String,
+    val kind: IElementType,
+    /** Semantic name of the direct owner (field -> struct/variant, variant -> enum, op -> type/impl). */
+    val ownerName: String?,
+    val ownerKind: IElementType?,
+    /** Owner path + member name, e.g. `Line.qty`, `Status.Paid.at`, `Greeter.Plain.greet`. */
+    val qualifiedName: String?,
+    /** Declared field type or type alias target, trimmed; `null` when absent. */
+    val typeText: String?,
+    val typeRange: TextRange?,
+    /** Operation/function return type, trimmed; `null` when absent. */
+    val returnTypeText: String?,
+    val returnTypeRange: TextRange?,
+    /** Variant payload shape (UNIT for non-variants and unit variants). */
+    val variantPayloadKind: BloodVariantPayloadKind,
+    /** Struct-variant field declarations. */
+    val variantFields: List<BloodNamedElementImpl>,
+    /** Tuple-variant positional type texts. */
+    val variantTupleTypeTexts: List<String>,
+) {
+    val isField: Boolean get() = kind === T.FIELD_DECL
+    val isVariant: Boolean get() = kind === T.VARIANT_DECL
+    val isOperation: Boolean get() = kind === T.OP_DECL
+    val isPrivate: Boolean get() = element.isPrivateDeclaration
+}
+
+/**
  * Cached per-file view of Blood declarations and their lexical visibility.
  *
  * The model is rebuilt lazily whenever the PSI of this file changes. Depending
@@ -63,10 +98,28 @@ class BloodFileModel private constructor(
     val file: BloodFile,
     val topLevel: List<BloodTopLevelDecl>,
     val topLevelByQualifiedName: Map<String, List<BloodTopLevelDecl>>,
+    /** All fields, enum variants and operations declared in this file. */
+    val members: List<BloodMemberDecl>,
+    /** Members grouped by their direct owner element. */
+    val membersByOwner: Map<BloodNamedElementImpl, List<BloodMemberDecl>>,
+    /** Members grouped by semantic member name (e.g. all `qty` fields in the file). */
+    val membersByName: Map<String, List<BloodMemberDecl>>,
     private val localByName: Map<String, List<BloodLocalBinding>>,
     private val namespaceStarts: List<NamespaceStart>,
 ) {
     private class NamespaceStart(val offset: Int, val name: String)
+
+    /** Members directly owned by [owner] (e.g. fields of a struct or ops of a trait). */
+    fun membersOwnedBy(owner: BloodNamedElementImpl): List<BloodMemberDecl> =
+        membersByOwner[owner] ?: emptyList()
+
+    /** Members declared with semantic name [name] in this file. */
+    fun membersNamed(name: String): List<BloodMemberDecl> =
+        membersByName[name] ?: emptyList()
+
+    /** First member directly owned by [owner] with semantic name [name], if any. */
+    fun member(owner: BloodNamedElementImpl, name: String): BloodNamedElementImpl? =
+        membersOwnedBy(owner).firstOrNull { it.name == name }?.element
 
     /** Namespace active at [offset]: the last `namespace` directive starting at or before it. */
     fun namespaceAt(offset: Int): String {
@@ -145,8 +198,9 @@ class BloodFileModel private constructor(
                 return result
             }
 
-            // Pass 2: declarations and lexical bindings.
+            // Pass 2: declarations, members and lexical bindings.
             val topLevel = ArrayList<BloodTopLevelDecl>()
+            val memberElements = ArrayList<BloodNamedElementImpl>()
             val locals = HashMap<String, MutableList<BloodLocalBinding>>()
 
             fun visit(element: PsiElement) {
@@ -165,6 +219,8 @@ class BloodFileModel private constructor(
                                     file = file,
                                 )
                             )
+                        } else if (element.isMemberDeclaration) {
+                            memberElements.add(element)
                         } else if (element.kind === T.PARAM || element.kind === T.TYPE_PARAM || element.kind === T.BINDER) {
                             val range = visibleRange(element)
                             if (range != null) {
@@ -195,7 +251,74 @@ class BloodFileModel private constructor(
                 topByQualified.getOrPut(decl.qualifiedName) { ArrayList() }.add(decl)
             }
 
-            return BloodFileModel(file, topLevel, topByQualified, locals, namespaceStarts)
+            val members = ArrayList<BloodMemberDecl>(memberElements.size)
+            val membersByOwner = HashMap<BloodNamedElementImpl, MutableList<BloodMemberDecl>>()
+            val membersByName = HashMap<String, MutableList<BloodMemberDecl>>()
+            for (element in memberElements) {
+                val name = element.semanticName ?: continue
+                val ownerElement = element.memberOwner as? BloodNamedElementImpl
+                val decl = BloodMemberDecl(
+                    element = element,
+                    name = name,
+                    kind = element.kind,
+                    ownerName = element.memberOwnerName,
+                    ownerKind = element.memberOwnerKind,
+                    qualifiedName = qualifiedMemberName(element, name) { offset -> namespaceAt(offset) },
+                    typeText = element.typeText,
+                    typeRange = element.typeRange,
+                    returnTypeText = element.returnTypeText,
+                    returnTypeRange = element.returnTypeRange,
+                    variantPayloadKind = element.variantPayloadKind,
+                    variantFields = element.variantFields,
+                    variantTupleTypeTexts = element.variantTupleTypeTexts,
+                )
+                members.add(decl)
+                if (ownerElement != null) {
+                    membersByOwner.getOrPut(ownerElement) { ArrayList() }.add(decl)
+                }
+                membersByName.getOrPut(name) { ArrayList() }.add(decl)
+            }
+
+            return BloodFileModel(
+                file,
+                topLevel,
+                topByQualified,
+                members,
+                membersByOwner,
+                membersByName,
+                locals,
+                namespaceStarts,
+            )
+        }
+
+        private fun qualifiedMemberName(
+            element: BloodNamedElementImpl,
+            name: String,
+            namespaceAt: (Int) -> String,
+        ): String? {
+            val path = element.memberOwnerPath
+            if (path.isEmpty()) return name
+            var topElement: PsiElement? = element.parent
+            var topNamed: BloodNamedElementImpl? = null
+            while (topElement != null && topElement !is PsiFile) {
+                if (topElement is BloodNamedElementImpl && topElement.isTopLevelKind) {
+                    topNamed = topElement
+                    break
+                }
+                topElement = topElement.parent
+            }
+            val ns = if (topNamed != null) namespaceAt(topNamed.textRange.startOffset) else ""
+            return buildString {
+                if (ns.isNotEmpty()) {
+                    append(ns)
+                    append('.')
+                }
+                for (segment in path) {
+                    append(segment)
+                    append('.')
+                }
+                append(name)
+            }
         }
 
         /** Direct `REFERENCE_EXPR` children before the declared name (owner path of companions). */
@@ -246,8 +369,12 @@ class BloodFileModel private constructor(
          * Computes the visibility interval of a pattern binder from the construct
          * that owns it:
          *
+         *  * binders in destructuring parameter patterns: the whole owning
+         *    declaration (same visibility as named parameters), or the closure
+         *    range for closure parameters.
          *  * `let` pattern binders: from the end of the `let` statement (after its
-         *    initializer and optional `else` block) to the end of the enclosing block.
+         *    initializer and optional `else` block) to the end of the enclosing
+         *    block, closure or arm.
          *  * `for` and `loop` state binders: the loop body block.
          *  * match / catch arm binders: from the binder to the end of the arm
          *    (covering the guard and the arm body).
@@ -255,7 +382,7 @@ class BloodFileModel private constructor(
          *  * `if` / `while ... is` pattern binders: from the binder to the end of
          *    the then/branch body block.
          *  * binders inside a [T.PATTERN] wrapper (an `is` pattern in an arbitrary
-         *    expression) and comprehension binders have no visible scope.
+         *    expression with no condition body) have no visible scope.
          */
         private fun binderRange(binder: BloodNamedElementImpl): Pair<Int, Int>? {
             val start = binder.textRange.startOffset
@@ -263,6 +390,10 @@ class BloodFileModel private constructor(
             while (parent != null && parent !is PsiFile) {
                 when (parent.node.elementType) {
                     T.PATTERN -> return null
+                    T.PARAM, T.PARAM_LIST -> {
+                        // Destructuring parameter wrapper: keep walking to the
+                        // owning declaration or closure.
+                    }
                     T.LET_DECL -> {
                         val assign = parent.node.findChildByType(T.EQ)
                         if (assign != null && start > assign.startOffset) {
@@ -271,14 +402,22 @@ class BloodFileModel private constructor(
                             val end = parent.textRange.endOffset
                             return if (start < end) start to end else null
                         }
-                        val block = nearestAncestorBlock(parent) ?: return null
+                        val scope = nearestEnclosingScope(parent) ?: return null
                         val from = parent.textRange.endOffset
-                        val end = block.textRange.endOffset
+                        val end = scope.textRange.endOffset
                         return if (from < end) from to end else null
                     }
                     T.FOR_EXPR, T.LOOP_EXPR -> {
-                        val block = firstDirectChildBlock(parent) ?: return null
-                        return block.textRange.startOffset to block.textRange.endOffset
+                        val block = firstDirectChildBlock(parent)
+                        if (block != null) {
+                            return block.textRange.startOffset to block.textRange.endOffset
+                        }
+                        if (parent.node.elementType === T.FOR_EXPR) {
+                            // Comprehension (`[e * 2 for e in v]`) has no body block:
+                            // the binder is visible in the enclosing bracket expression.
+                            comprehensionBinderRange(parent)?.let { return it }
+                        }
+                        return null
                     }
                     T.IF_EXPR, T.WHILE_EXPR -> {
                         val block = firstDirectChildBlock(parent) ?: return null
@@ -290,16 +429,66 @@ class BloodFileModel private constructor(
                     T.BLOCK -> {
                         return start to parent.textRange.endOffset
                     }
+                    in T.DECL_OWNER_TYPES -> {
+                        return parent.textRange.startOffset to parent.textRange.endOffset
+                    }
                 }
                 parent = parent.parent
             }
             return null
         }
 
-        private fun nearestAncestorBlock(element: PsiElement): PsiElement? {
+        /**
+         * Visibility interval of a `for` binder inside a bracket comprehension
+         * with no block body: from the opening `[` to the closing `]` that
+         * enclose the `FOR_EXPR`.
+         */
+        private fun comprehensionBinderRange(forExpr: PsiElement): Pair<Int, Int>? {
+            var open: com.intellij.lang.ASTNode? = null
+            var depth = 0
+            var prev = forExpr.node.treePrev
+            while (prev != null) {
+                when (prev.elementType) {
+                    T.RBRACKET -> depth++
+                    T.LBRACKET -> {
+                        if (depth == 0) {
+                            open = prev
+                            break
+                        }
+                        depth--
+                    }
+                }
+                prev = prev.treePrev
+            }
+            val opening = open ?: return null
+            var close: com.intellij.lang.ASTNode? = null
+            depth = 0
+            var next = forExpr.node.treeNext
+            while (next != null) {
+                when (next.elementType) {
+                    T.LBRACKET -> depth++
+                    T.RBRACKET -> {
+                        if (depth == 0) {
+                            close = next
+                            break
+                        }
+                        depth--
+                    }
+                }
+                next = next.treeNext
+            }
+            val closing = close ?: return null
+            val from = opening.startOffset + opening.textLength
+            val end = closing.startOffset
+            return if (from < end) from to end else null
+        }
+
+        private fun nearestEnclosingScope(element: PsiElement): PsiElement? {
             var parent = element.parent
             while (parent != null && parent !is PsiFile) {
-                if (parent.node.elementType === T.BLOCK) return parent
+                when (parent.node.elementType) {
+                    T.BLOCK, T.CLOSURE, T.MATCH_ARM, T.CATCH_ARM -> return parent
+                }
                 parent = parent.parent
             }
             return null

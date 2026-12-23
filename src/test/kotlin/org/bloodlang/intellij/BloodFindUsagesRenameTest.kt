@@ -4,8 +4,6 @@ import com.intellij.openapi.application.ReadAction
 import com.intellij.psi.PsiElement
 import com.intellij.psi.search.GlobalSearchScope
 import com.intellij.psi.search.searches.ReferencesSearch
-import com.intellij.usageView.UsageInfo
-import com.intellij.util.IncorrectOperationException
 import org.bloodlang.intellij.BloodTypes as T
 import org.bloodlang.intellij.findusages.BloodFindUsagesProvider
 import org.bloodlang.intellij.psi.BloodNamedElementImpl
@@ -470,7 +468,7 @@ class BloodFindUsagesRenameTest : BloodLightTestCase() {
     }
 
     // ------------------------------------------------------------------
-    // Companion declarations (navigable but not safely renameable)
+    // Companion and qualified-layer declarations
     // ------------------------------------------------------------------
 
     fun testCompanionQualifiedNavigationStillResolves() {
@@ -489,20 +487,7 @@ class BloodFindUsagesRenameTest : BloodLightTestCase() {
         assertEquals(listOf("Line"), target.ownerSegments)
     }
 
-    fun testCompanionValueReceiverCallStaysUnresolved() {
-        configure(
-            """
-            struct Line { qty: u64 }
-            fn Line.price(l: Line) -> u64 { l.qty * 3 }
-            fn f(l: Line) -> u64 {
-                l.<caret>price()
-            }
-            """.trimIndent(),
-        )
-        assertUnresolved()
-    }
-
-    fun testCompanionIsNotOfferedForRenameOrFindUsages() {
+    fun testCompanionIsOfferedForRenameAndFindUsages() {
         configure(
             """
             struct Line { qty: u64 }
@@ -524,8 +509,8 @@ class BloodFindUsagesRenameTest : BloodLightTestCase() {
         assertTrue(freeFunction.ownerSegments.isEmpty())
 
         val support = BloodRefactoringSupportProvider()
-        assertFalse(
-            "In-place rename must not be offered for companions",
+        assertTrue(
+            "In-place rename must be offered for companions",
             support.isInplaceRenameAvailable(companion, null),
         )
         assertTrue(
@@ -538,50 +523,27 @@ class BloodFindUsagesRenameTest : BloodLightTestCase() {
         )
 
         val findUsagesProvider = BloodFindUsagesProvider()
-        assertFalse(
-            "Find Usages must not promise complete results for companions",
+        assertTrue(
+            "Find Usages must offer companions",
             findUsagesProvider.canFindUsagesFor(companion),
         )
         assertTrue(findUsagesProvider.canFindUsagesFor(freeFunction))
+        assertEquals("function", findUsagesProvider.getType(companion))
 
         val processor = BloodRenamePsiElementProcessor()
-        assertTrue(
-            "The Blood processor must claim companions so the platform default cannot rename them",
-            processor.canProcessElement(companion),
-        )
+        assertTrue("The Blood processor must claim companions", processor.canProcessElement(companion))
         assertTrue(processor.canProcessElement(freeFunction))
-        assertNull(
-            "The rename dialog must not be opened for companions",
+        assertSame(
+            "The rename dialog must process companions like other declarations",
+            companion,
             processor.substituteElementToRename(companion, null),
         )
         assertSame(freeFunction, processor.substituteElementToRename(freeFunction, null))
 
-        // Programmatic rename entry points must refuse as well.
-        try {
-            processor.renameElement(companion, "cost", UsageInfo.EMPTY_ARRAY, null)
-            fail("Expected companion renameElement to be refused")
-        } catch (expected: IncorrectOperationException) {
-            // expected
-        }
-        try {
-            companion.checkSetName("cost")
-            fail("Expected companion checkSetName to be refused")
-        } catch (expected: IncorrectOperationException) {
-            // expected
-        }
-        try {
-            companion.setName("cost")
-            fail("Expected companion setName to be refused")
-        } catch (expected: IncorrectOperationException) {
-            // expected
-        }
-        assertTrue(
-            "Companion declaration must remain unchanged",
-            myFixture.file.text.contains("fn Line.price(l: Line) -> u64 { l.qty * 3 }"),
-        )
+        companion.checkSetName("cost")
     }
 
-    fun testCompanionRenameAtCaretLeavesFileUnchanged() {
+    fun testCompanionRenameAtCaretRenamesDeclarationAndQualifiedReferences() {
         configure(
             """
             struct Line { qty: u64 }
@@ -591,11 +553,74 @@ class BloodFindUsagesRenameTest : BloodLightTestCase() {
             }
             """.trimIndent(),
         )
-        val before = myFixture.file.text
         myFixture.renameElementAtCaret("cost")
-        myFixture.checkResult(before)
-        assertFalse("Companion rename must be refused", myFixture.file.text.contains("cost"))
-        assertTrue(myFixture.file.text.contains("fn Line.price"))
+        myFixture.checkResult(
+            """
+            struct Line { qty: u64 }
+            fn Line.cost(l: Line) -> u64 { l.qty * 3 }
+            fn f(l: Line) -> u64 {
+                Line.cost(l)
+            }
+            """.trimIndent(),
+        )
+    }
+
+    fun testCompanionFindUsagesFindsQualifiedReference() {
+        configure(
+            """
+            struct Line { qty: u64 }
+            fn Line.price(l: Line) -> u64 { l.qty * 3 }
+            fn f(l: Line) -> u64 {
+                Line.price(l)
+            }
+            """.trimIndent(),
+        )
+        val companion = namedElements(myFixture.file).single { it.kind === T.FN_DECL && it.name == "price" }
+        val usages = myFixture.findUsages(companion)
+        assertEquals("Expected the qualified companion call site", 1, usages.size)
+        val refs = referenceExprs(companion)
+        assertEquals(1, refs.size)
+        assertEquals("price", refs.single().text)
+    }
+
+    fun testQualifiedLayerFindUsagesAndRename() {
+        configure(
+            """
+            namespace effects
+            pub service Greeter default Greeter.Plain {
+                fn greet(name: str) -> str;
+            }
+            pub layer Greeter.<caret>Plain: Greeter {
+                fn greet(name: str) -> str { "hi" }
+            }
+            pub bundle Quiet = { Greeter.Plain }
+            fn run() -> Greeter {
+                Greeter.Plain
+            }
+            """.trimIndent(),
+        )
+        val layer = namedElements(myFixture.file).single { it.kind === T.LAYER_DECL }
+        assertEquals("Plain", layer.name)
+        assertTrue(layer.isCompanion)
+        val usages = myFixture.findUsages(layer)
+        assertEquals("Expected service default, bundle and expression references to the layer", 3, usages.size)
+
+        myFixture.renameElementAtCaret("Fast")
+        myFixture.checkResult(
+            """
+            namespace effects
+            pub service Greeter default Greeter.Fast {
+                fn greet(name: str) -> str;
+            }
+            pub layer Greeter.Fast: Greeter {
+                fn greet(name: str) -> str { "hi" }
+            }
+            pub bundle Quiet = { Greeter.Fast }
+            fn run() -> Greeter {
+                Greeter.Fast
+            }
+            """.trimIndent(),
+        )
     }
 
     // ------------------------------------------------------------------

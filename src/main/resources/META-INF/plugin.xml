@@ -12,31 +12,41 @@
         language (<code>.blood</code> source files, <code>package.blood</code> and
         <code>workspace.blood</code> manifests).</p>
         <ul>
-            <li><b>Syntax highlighting</b> for reserved keywords, contextual keywords in their keyword
-                positions, doc and line comments, numbers, characters, ordinary/interpolated/raw/block/byte/C
-                strings (including literal newlines in ordinary/byte/C strings), <code>$</code> splice
-                tokens, <code>@#hex</code> pins, ellipsis, tuple numeric member indexes, attributes, raw
-                identifiers, operators and brackets, plus a Blood colour settings page.</li>
-            <li><b>Go to declaration</b> for top-level declarations (functions, structs, enums, constants,
-                type aliases, traits, services, layers, bundles), function parameters, type parameters,
-                <code>let</code>/<code>for</code>/<code>loop</code> binders, match/catch/closure pattern binders
-                and <code>if</code>/<code>while ... is</code> binders, with nested block shadowing, the
-                <code>let x = x + 1</code> right-hand-side rule, companion names (<code>Line.total</code>,
-                <code>shop.Line.total</code>, <code>Greeter.Plain</code>) and cross-file resolution inside
-                the same namespace (including raw top-level identifiers).</li>
-            <li><b>Find Usages</b> and <b>Rename</b> refactoring for ordinary free functions, top-level
-                declarations and local binders, with Blood-specific identifier validation and a
-                line-commenter for Ctrl+/. Companions are deliberately excluded for safety (see below).</li>
+            <li><b>Syntax highlighting</b> for reserved and contextual keywords in their keyword positions,
+                doc and line comments, numbers, characters, ordinary/interpolated/raw/block/byte/C strings,
+                <code>$</code> splice tokens, <code>@#hex</code> pins, attributes, raw identifiers, operators
+                and brackets, plus a Blood colour settings page. String interpolation holes
+                (<code>$name</code>, <code>${expr}</code>) are highlighted as code.</li>
+            <li><b>Full expression parsing and syntax diagnostics</b> with Pratt-style operator precedence,
+                calls, field and index expressions, generic applications and trailing closures, struct
+                literals and field labels, <code>match</code>/<code>try</code>/<code>catch</code>/<code>if</code>/
+                <code>loop</code> expressions, <code>move</code>, tagged strings and leading-dot variants.
+                Syntax errors are annotated and the parser recovers to the next statement or declaration.</li>
+            <li><b>Go to declaration</b> for all top-level declarations (functions, structs, enums, constants,
+                type aliases, traits, services, layers, bundles, companions), parameters, type parameters,
+                destructuring binders, <code>let</code>/<code>for</code>/<code>loop</code> binders and
+                match/catch/closure/<code>if</code>/<code>while ... is</code> binders, with lexical shadowing,
+                cross-file same-namespace resolution and raw identifiers. Semantic type inference resolves
+                fields, methods, impl/trait/service/layer operations, companions, call chains,
+                <code>self</code>/<code>Self</code>, generics, prelude types, <code>Type&lt;T&gt;.member</code>,
+                control-flow result types, <code>catch</code> binders, <code>move</code>, tagged strings,
+                leading-dot variants, field labels/shorthand fields and references inside interpolation
+                holes.</li>
+            <li><b>Find Usages and Rename</b> for top-level declarations, companions, struct fields, enum
+                variants, trait/service/layer/impl operations, parameters, type parameters, local and
+                destructuring binders, field labels/shorthand, leading-dot variants and interpolation
+                references, with Blood identifier validation and a line-commenter for Ctrl+/.</li>
+            <li><b>Safe Delete</b> with usage and conflict reporting, <b>Extract Variable</b> into the
+                enclosing block, and <b>Extract Function</b> from expressions or statements with inferred
+                typed parameters and return types; also available through the platform refactoring entry
+                points and the Blood Refactorings submenu.</li>
+            <li><b>Duplicate declaration diagnostics</b> annotate duplicated top-level declarations that
+                share qualified name, kind and visibility, backed by an incremental project index with an
+                index-independent workspace fallback during dumb mode.</li>
         </ul>
-        <p>The plugin is self-contained: it does not need the <code>blood</code> compiler or a language server.
-        It is a lightweight, tolerant parser without type inference; member accesses on values
-        (<code>value.field</code>, <code>value.method()</code>), struct field names and unqualified enum
-        variants are intentionally left unresolved, and bare <code>total</code>/<code>shop.total</code> do
-        not resolve to <code>shop.Line.total</code>. Companions are navigable through qualified
-        <code>Type.name</code> or namespace-qualified paths, but are deliberately excluded from Find Usages
-        and all rename entry points because value-receiver calls such as <code>line.price()</code> are
-        unresolved; fields, enum variants and trait/service operations are likewise not offered for rename
-        so that a rename can never leave references behind.</p>
+        <p>The plugin is self-contained: lexing, parsing, type inference, resolution, diagnostics and
+        refactorings run natively on the IntelliJ Platform without the <code>blood</code> compiler or a
+        language server.</p>
     ]]></description>
 
     <depends>com.intellij.modules.platform</depends>

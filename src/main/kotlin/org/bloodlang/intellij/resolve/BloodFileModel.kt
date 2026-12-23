@@ -89,10 +89,9 @@ class BloodMemberDecl(
  * The model is rebuilt lazily whenever the PSI of this file changes. Depending
  * on the file itself (rather than the global PSI modification count) keeps the
  * cache effective: editing an unrelated file does not invalidate or rebuild it.
- * It is a plain PSI walk, not a stub index, which keeps the plugin simple and
- * correct for a pre-alpha language while still being cheap enough for
- * interactive resolution (a handful of declarations per file, cached between
- * edits).
+ * It is built from the current PSI and cached per file, which keeps declaration
+ * lookup lightweight and responsive for interactive resolution (a handful of
+ * declarations per file, cached between edits).
  */
 class BloodFileModel private constructor(
     val file: BloodFile,

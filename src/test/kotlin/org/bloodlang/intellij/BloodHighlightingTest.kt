@@ -28,6 +28,16 @@ class BloodHighlightingTest : BloodLightTestCase() {
         for (type in listOf(T.STRING, T.BLOCK_STRING, T.BYTE_STRING, T.C_STRING)) {
             assertEquals("Wrong highlight for $type", listOf(BloodTextAttributes.STRING), highlighter.getTokenHighlights(type).toList())
         }
+        for (type in listOf(
+            T.STRING_START, T.STRING_TEXT, T.STRING_ESCAPE, T.STRING_END,
+            T.STRING_INTERP_START, T.STRING_NAME_START, T.STRING_INTERP_END,
+        )) {
+            assertEquals(
+                "Wrong highlight for $type",
+                listOf(BloodTextAttributes.STRING),
+                highlighter.getTokenHighlights(type).toList(),
+            )
+        }
         assertEquals(listOf(BloodTextAttributes.RAW_STRING), highlighter.getTokenHighlights(T.RAW_STRING).toList())
         assertEquals(listOf(BloodTextAttributes.ATTRIBUTE), highlighter.getTokenHighlights(T.AT).toList())
         assertEquals(listOf(BloodTextAttributes.PARENTHESES), highlighter.getTokenHighlights(T.LPAREN).toList())
@@ -94,6 +104,68 @@ class BloodHighlightingTest : BloodLightTestCase() {
         assertTrue("Valid $ / pin / ellipsis syntax must not produce bad characters", types.none { it === T.BAD_CHARACTER })
         assertTrue((keyed[BloodTextAttributes.PIN] ?: 0) == 1)
         assertTrue((keyed[BloodTextAttributes.OPERATOR] ?: 0) >= 2)
+    }
+
+    fun testHighlighterLexerColorsCodeInsideInterpolationHoles() {
+        val highlighter = BloodSyntaxHighlighter()
+        val text = "let s = \"hi \$name \${n + 1} \$\$\"\n" +
+            "let t = \"a \${f(\"inner \${x}\")} b\"\n" +
+            "let raw = r#\"\$x \${n + 1}\"#\n" +
+            "let bytes = b\"\$x\"\n"
+        val lexer = highlighter.highlightingLexer
+        lexer.start(text)
+        data class Seen(val text: String, val type: IElementType, val attrs: List<TextAttributesKey>)
+        val seen = ArrayList<Seen>()
+        val keyed = HashMap<TextAttributesKey, Int>()
+        while (lexer.tokenType != null) {
+            val type = lexer.tokenType!!
+            val attrs = highlighter.getTokenHighlights(type).toList()
+            for (key in attrs) keyed[key] = (keyed[key] ?: 0) + 1
+            seen.add(Seen(text.substring(lexer.tokenStart, lexer.tokenEnd), type, attrs))
+            lexer.advance()
+        }
+
+        fun only(tokenText: String, occurrence: Int = 0): Seen {
+            val matches = seen.filter { it.text == tokenText }
+            assertTrue("Expected token '$tokenText' in ${seen.map { it.text }}", matches.size > occurrence)
+            return matches[occurrence]
+        }
+
+        // String structure is highlighted as string.
+        assertEquals(listOf(BloodTextAttributes.STRING), only("\"").attrs)
+        assertEquals(listOf(BloodTextAttributes.STRING), only("\${").attrs)
+        assertEquals(listOf(BloodTextAttributes.STRING), only("\$").attrs)
+        assertEquals(listOf(BloodTextAttributes.STRING), only("}").attrs)
+        assertEquals(listOf(BloodTextAttributes.STRING), only("\$\$").attrs)
+
+        // Code inside `${...}` and `$name` uses normal code colours, not string colours.
+        assertEquals(T.IDENTIFIER, only("name").type)
+        assertEquals(listOf(BloodTextAttributes.IDENTIFIER), only("name").attrs)
+        assertEquals(T.IDENTIFIER, only("n").type)
+        assertEquals(listOf(BloodTextAttributes.IDENTIFIER), only("n").attrs)
+        assertEquals(T.PLUS, only("+").type)
+        assertEquals(listOf(BloodTextAttributes.OPERATOR), only("+").attrs)
+        assertEquals(T.INTEGER, only("1").type)
+        assertEquals(listOf(BloodTextAttributes.NUMBER), only("1").attrs)
+        // Nested string inside a hole returns to string colours, and its own hole is code again.
+        assertEquals(T.STRING_TEXT, only("inner ").type)
+        assertEquals(listOf(BloodTextAttributes.STRING), only("inner ").attrs)
+        assertEquals(T.IDENTIFIER, only("x").type)
+        assertEquals(listOf(BloodTextAttributes.IDENTIFIER), only("x").attrs)
+
+        // Raw and byte strings stay opaque: no interpolation structure from their contents.
+        val raw = only("r#\"\$x \${n + 1}\"#")
+        assertEquals(T.RAW_STRING, raw.type)
+        assertEquals(listOf(BloodTextAttributes.RAW_STRING), raw.attrs)
+        val bytes = only("b\"\$x\"")
+        assertEquals(T.BYTE_STRING, bytes.type)
+        assertEquals(listOf(BloodTextAttributes.STRING), bytes.attrs)
+
+        // No `$` inside strings leaked out as the code DOLLAR operator.
+        assertTrue("No DOLLAR token expected in interpolation-only text", seen.none { it.type === T.DOLLAR })
+        assertTrue("No BAD_CHARACTER expected", seen.none { it.type === T.BAD_CHARACTER })
+        assertTrue((keyed[BloodTextAttributes.STRING] ?: 0) >= 8)
+        assertTrue((keyed[BloodTextAttributes.IDENTIFIER] ?: 0) >= 5)
     }
 
     fun testColorSettingsPageMetadata() {

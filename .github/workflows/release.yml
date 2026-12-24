@@ -1,7 +1,8 @@
 name: Release
 
-# Publishes the version in build.gradle.kts once it reaches main without a tag of its own. The upload waits
-# for approval: the `marketplace` environment has a required reviewer and holds the secrets.
+# Publishes the version in build.gradle.kts once it reaches main without a tag of its own and passes the checks.
+# The `marketplace` environment holds the secrets and only admits main. To approve each upload by hand, add a
+# required reviewer to it.
 on:
   push:
     branches: [main]

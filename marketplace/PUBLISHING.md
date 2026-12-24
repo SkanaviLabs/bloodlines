@@ -20,8 +20,8 @@
 ## Releases
 
 Merge a pull request that raises `version` in `build.gradle.kts`, with `<change-notes>` and a `CHANGELOG.md` section
-for it. `.github/workflows/release.yml` checks it and waits; approve the `marketplace` deployment in the run on GitHub
-to sign and upload it. [docs/blood-releases.md](../docs/blood-releases.md) describes updates for new Blood releases.
+for it. `.github/workflows/release.yml` checks, signs and uploads it without asking. To approve uploads by hand, add a
+required reviewer to the `marketplace` environment. [docs/blood-releases.md](../docs/blood-releases.md) describes updates for new Blood releases.
 
 The workflow reads these secrets of the `marketplace` environment
 (**Settings | Environments | marketplace** in the repository):

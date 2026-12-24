@@ -74,12 +74,23 @@ scripts/check-blood-release.sh
 ```
 
 The pull request lists what Blood changed, what the plugin does about each point, what is not supported, and the test
-results. Nobody but the maintainer merges it.
+results.
+
+Wait for the checks on GitHub, then merge the pull request, if all of this is true:
+
+- every check in this section and every check on GitHub passed for the commit being merged;
+- the pull request adds no line to `blood-known-disagreements.txt`, and removes or loosens no test or check;
+- everything Blood changed that a user can see in an editor is supported, or named in the pull request as not
+  supported without making the plugin report errors in valid code.
+
+Otherwise leave it open, as a draft when a check fails, and say what the maintainer has to decide.
 
 Delete `build/blood-release` afterwards; each release takes about 500 MB there.
 
 ## 7. Release
 
-Merging to `main` starts `.github/workflows/release.yml`. It repeats the checks, then waits for approval of the
-`marketplace` environment, signs the plugin, uploads it, and creates the tag `v<plugin version>`. JetBrains may review
-the update before it is offered to users.
+Merging to `main` starts `.github/workflows/release.yml`. It repeats the checks, and only if they pass signs the
+plugin, uploads it, and creates the tag `v<plugin version>`. Nobody has to approve the upload. JetBrains may review the
+update before it is offered to users.
+
+A version that was uploaded cannot be replaced. To correct one, release the next version.

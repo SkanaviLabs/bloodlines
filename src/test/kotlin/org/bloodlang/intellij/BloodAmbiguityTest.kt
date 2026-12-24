@@ -83,29 +83,29 @@ class BloodAmbiguityTest : BloodLightTestCase() {
         assertEquals(groups, snap.duplicateGroups())
     }
 
-    fun testDuplicateGroupsSeparateVisibilityAndKindAndExposeAnnotations() {
+    fun testDuplicateGroupsIgnoreVisibilityAndKindAndExposeAnnotations() {
         addBlood("a.blood", "namespace dup\npub fn clash() -> u64 { 1 }\npriv fn hidden() -> u64 { 2 }\n")
-        addBlood("b.blood", "namespace dup\npub struct clash { x: u64 }\npriv fn hidden() -> u64 { 3 }\n")
+        addBlood("b.blood", "namespace dup\npub struct clash { x: u64 }\npub fn hidden() -> u64 { 3 }\n")
         addBlood("c.blood", "namespace dup\npriv fn hidden() -> u64 { 4 }\n")
 
         val groups = index.duplicateGroups()
-        val byKey = groups.associateBy { Triple(it.qualifiedName, it.kind, it.visibility) }
+        assertEquals(listOf("dup.clash", "dup.hidden"), groups.map { it.qualifiedName })
+        val (clash, hidden) = groups
 
-        val hiddenPrivate = byKey[Triple("dup.hidden", T.FN_DECL, BloodDeclarationVisibility.PRIVATE)]
-        assertNotNull("expected private duplicate group", hiddenPrivate)
-        assertEquals(listOf("a.blood", "b.blood", "c.blood"), hiddenPrivate!!.files)
+        // A package declares a name once, so a function and a struct of one name conflict.
+        assertEquals(listOf("a.blood", "b.blood"), clash.files)
+        assertNull("kinds differ", clash.kind)
+        assertEquals(BloodDeclarationVisibility.PUBLIC, clash.visibility)
 
-        // A public function and public struct with the same name are grouped by kind.
-        val publicFn = byKey[Triple("dup.clash", T.FN_DECL, BloodDeclarationVisibility.PUBLIC)]
-        val publicStruct = byKey[Triple("dup.clash", T.STRUCT_DECL, BloodDeclarationVisibility.PUBLIC)]
-        assertNull("single public fn clash is not a duplicate group", publicFn)
-        assertNull("single public struct clash is not a duplicate group", publicStruct)
+        // So do a private and a public declaration.
+        assertEquals(listOf("a.blood", "b.blood", "c.blood"), hidden.files)
+        assertEquals(T.FN_DECL, hidden.kind)
+        assertNull("visibilities differ", hidden.visibility)
 
         val annotations = BloodDeclarationDiagnostics.annotations(groups)
-        assertEquals(3, annotations.size)
-        assertTrue(annotations.all { it.message.contains("`dup.hidden`") })
-        assertTrue(annotations.all { it.visibility == BloodDeclarationVisibility.PRIVATE })
-        assertEquals(setOf("a.blood", "b.blood", "c.blood"), annotations.map { it.declaration.file.name }.toSet())
+        assertEquals(5, annotations.size)
+        assertEquals("Duplicate public declaration `dup.clash` in a.blood, b.blood", annotations.first().message)
+        assertEquals("Duplicate fn declaration `dup.hidden` in a.blood, b.blood, c.blood", annotations.last().message)
         assertTrue(annotations.all { it.element === it.declaration.element })
     }
 

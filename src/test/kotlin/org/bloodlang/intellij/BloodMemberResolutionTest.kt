@@ -1118,9 +1118,10 @@ class BloodMemberResolutionTest : BloodLightTestCase() {
         configure(
             """
             enum Color { Red, Blue }
-            fn paint(color: Color) -> u64 { 0 }
+            struct PaintOptions { color: Color }
+            fn paint(width: u64, options: PaintOptions) -> u64 { 0 }
             fn f() -> u64 {
-                paint(color: .Red)
+                paint(1, color: .Red)
             }
             """.trimIndent(),
         )

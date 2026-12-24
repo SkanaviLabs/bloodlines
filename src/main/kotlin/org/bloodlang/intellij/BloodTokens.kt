@@ -293,19 +293,8 @@ object BloodTypes {
         "shareable", "pub", "prop",
     )
 
-    /** Contextual words that introduce expression forms (`assert`, `try`, `provide`, ...). */
-    @JvmField val EXPR_HEAD_WORDS: Set<String> = setOf(
-        "assert", "fail", "try", "provide", "scope", "fork", "all", "race", "quote", "race_ok",
-        "with_timeout", "defer", "errdefer",
-    )
-
     /** Contextual words that act as built-in type heads in type position. */
     @JvmField val TYPE_HEAD_WORDS: Set<String> = setOf("dyn", "buf", "simd", "String", "Substring")
-
-    /** Contextual words accepted as modifiers before a top-level declaration. */
-    @JvmField val TOP_LEVEL_MODIFIERS: Set<String> = setOf(
-        "pub", "priv", "extern", "linear", "shareable", "copy",
-    )
 
     // ---------------------------------------------------------------------
     // Token sets
@@ -326,11 +315,6 @@ object BloodTypes {
         // Legacy token types are never emitted by the current lexer; kept in
         // the set until unchanged parser/highlighter code is migrated.
         STRING, BLOCK_STRING,
-    )
-    @JvmField val LITERAL_SET: TokenSet = TokenSet.create(
-        STRING_START, STRING_TEXT, STRING_ESCAPE, STRING_END,
-        STRING_INTERP_START, STRING_NAME_START, STRING_INTERP_END,
-        RAW_STRING, BYTE_STRING, C_STRING, CHAR, INTEGER, FLOAT, STRING, BLOCK_STRING,
     )
 
     /** Top-level declarations that are named, renameable elements. */

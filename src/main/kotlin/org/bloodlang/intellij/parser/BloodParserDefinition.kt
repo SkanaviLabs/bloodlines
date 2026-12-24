@@ -10,7 +10,6 @@ import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
 import com.intellij.psi.tree.IFileElementType
 import com.intellij.psi.tree.TokenSet
-import org.bloodlang.intellij.BloodLexer
 import org.bloodlang.intellij.BloodTypes as T
 import org.bloodlang.intellij.psi.BloodFile
 import org.bloodlang.intellij.psi.BloodPsiCreator
@@ -18,7 +17,7 @@ import org.bloodlang.intellij.psi.BloodPsiCreator
 /** Wires the Blood lexer, parser, PSI file and token sets into the IntelliJ Platform. */
 class BloodParserDefinition : ParserDefinition {
 
-    override fun createLexer(project: Project): Lexer = BloodLexer()
+    override fun createLexer(project: Project): Lexer = BloodParsingLexer()
 
     override fun createParser(project: Project): PsiParser = BloodParser()
 

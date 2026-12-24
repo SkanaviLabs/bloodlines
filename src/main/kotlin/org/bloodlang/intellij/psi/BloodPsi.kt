@@ -13,6 +13,7 @@ import com.intellij.psi.FileViewProvider
 import com.intellij.psi.PsiCheckedRenameElement
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
+import com.intellij.psi.PsiFileFactory
 import com.intellij.psi.PsiNameIdentifierOwner
 import com.intellij.psi.PsiReference
 import com.intellij.psi.impl.source.tree.LeafPsiElement
@@ -20,6 +21,7 @@ import com.intellij.psi.search.GlobalSearchScope
 import com.intellij.psi.search.LocalSearchScope
 import com.intellij.psi.search.SearchScope
 import com.intellij.psi.tree.IElementType
+import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.util.IncorrectOperationException
 import org.bloodlang.intellij.BloodFileType
 import org.bloodlang.intellij.BloodLanguage
@@ -410,18 +412,12 @@ class BloodNamedElementImpl(node: ASTNode) : ASTWrapperPsiElement(node), PsiName
      * the matched field. The binder element keeps its declaration role; its
      * primary reference points at the inferred field declaration.
      */
-    private val patternFieldReference: BloodFieldReference? by lazy(LazyThreadSafetyMode.NONE) {
-        if (kind === BloodTypes.BINDER && BloodFieldLabels.isPatternShorthandBinder(this)) {
-            BloodFieldReference(this)
-        } else {
-            null
-        }
-    }
+    private val patternFieldReference: BloodFieldReference?
+        get() = if (kind === BloodTypes.BINDER && BloodFieldLabels.isPatternShorthandBinder(this)) BloodFieldReference(this) else null
 
     /** Explicit field labels directly inside a destructuring `PARAM` wrapper. */
-    private val containerLabelReferences: List<BloodFieldReference> by lazy(LazyThreadSafetyMode.NONE) {
-        if (kind === BloodTypes.PARAM) BloodFieldLabels.explicitLabelReferences(this) else emptyList()
-    }
+    private val containerLabelReferences: List<BloodFieldReference>
+        get() = if (kind === BloodTypes.PARAM) BloodFieldLabels.explicitLabelReferences(this) else emptyList()
 
     override fun getReference(): PsiReference? {
         patternFieldReference?.let { return it }
@@ -440,6 +436,10 @@ class BloodNamedElementImpl(node: ASTNode) : ASTWrapperPsiElement(node), PsiName
     }
 
     override fun setName(newName: String): PsiElement {
+        if (kind === BloodTypes.BINDER && BloodFieldLabels.isPatternShorthandBinder(this)) {
+            // `Point { x }` names the field `x` too: keep it as `Point { x: newName }`.
+            nameLeaf()?.let { BloodFieldLabels.insertLabel(this, it.text) }
+        }
         val leaf = nameLeaf()
         if (leaf is LeafPsiElement) {
             leaf.replaceWithText(newName)
@@ -478,7 +478,7 @@ class BloodNamedElementImpl(node: ASTNode) : ASTWrapperPsiElement(node), PsiName
             return file.name
         }
 
-        override fun getIcon(unused: Boolean): Icon? = null
+        override fun getIcon(unused: Boolean): Icon? = this@BloodNamedElementImpl.getIcon(0)
     }
 
     // ------------------------------------------------------------------
@@ -589,9 +589,8 @@ class BloodReferenceExprImpl(node: ASTNode) : ASTWrapperPsiElement(node) {
      * the field label reference is exposed alongside it for field Find Usages
      * and field rename.
      */
-    private val fieldReference: BloodFieldReference? by lazy(LazyThreadSafetyMode.NONE) {
-        if (BloodFieldLabels.isShorthandReference(this)) BloodFieldReference(this) else null
-    }
+    private val fieldReference: BloodFieldReference?
+        get() = if (BloodFieldLabels.isShorthandReference(this)) BloodFieldReference(this) else null
 
     override fun getReference(): PsiReference = bloodReference
 
@@ -604,29 +603,45 @@ class BloodReferenceExprImpl(node: ASTNode) : ASTWrapperPsiElement(node) {
     val identifierText: String
         get() = BloodTypes.semanticName(text)
 
-    /** Replaces the identifier leaf text in place (used by rename). */
+    /**
+     * Writes a new name for the value this expression refers to. A shorthand
+     * field keeps its label (`Point { x }` becomes `Point { x: y }`), and a
+     * `$name` hole gets braces when the new name is a raw identifier, because
+     * `$r#if` reads as `$r` followed by text.
+     */
     fun replaceIdentifierText(newText: String) {
-        val leafNode = node.findChildByType(BloodTypes.IDENTIFIER) ?: return
-        val leaf = leafNode.psi
-        if (leaf is LeafPsiElement) {
-            leaf.replaceWithText(newText)
-        } else {
-            node.replaceChild(leafNode, ASTFactory.leaf(BloodTypes.IDENTIFIER, newText))
+        if (BloodFieldLabels.isShorthandReference(this)) {
+            BloodFieldLabels.insertLabel(this, text, newText)
+            return
         }
+        val hole = node.treeParent
+        val nameStart = if (hole.elementType === BloodTypes.STRING_HOLE) hole.findChildByType(BloodTypes.STRING_NAME_START) else null
+        if (nameStart != null && newText.startsWith("r#")) {
+            val sample = PsiFileFactory.getInstance(project)
+                .createFileFromText("hole.blood", BloodFileType, "fn f() { \"\${$newText}\" }")
+            val braced = PsiTreeUtil.collectElements(sample) { it.node.elementType === BloodTypes.STRING_HOLE }.single()
+            hole.treeParent.replaceChild(hole, braced.node.copyElement())
+            return
+        }
+        (node.findChildByType(BloodTypes.IDENTIFIER)?.psi as? LeafPsiElement)?.replaceWithText(newText)
     }
 }
 
 /**
- * PSI element for a struct literal or pattern container that exposes a
+ * PSI element for a struct literal, call label or pattern container that exposes a
  * [BloodFieldReference] for each explicit `field:` label direct child. The
  * label identifier itself stays a plain leaf in the tree, so semantic
  * inference and existing label consumers keep the same AST shape.
  */
 class BloodFieldLabelContainerImpl(node: ASTNode) : ASTWrapperPsiElement(node) {
 
-    private val fieldReferences: List<BloodFieldReference> by lazy(LazyThreadSafetyMode.NONE) {
-        BloodFieldLabels.explicitLabelReferences(this)
-    }
+    /** Not cached: the references hold label leaves, which a rename replaces. */
+    private val fieldReferences: List<BloodFieldReference>
+        get() {
+            val labels = BloodFieldLabels.explicitLabelReferences(this)
+            // `max: 2` in a call is a field label only when the callee takes a struct there.
+            return if (node.elementType === BloodTypes.NAMED_ARGUMENT) labels.filter { it.resolve() != null } else labels
+        }
 
     override fun getReference(): PsiReference? {
         val refs = fieldReferences
@@ -655,6 +670,7 @@ object BloodPsiCreator {
                 BloodFieldLabelContainerImpl(node)
             type in NAMED_NODE_TYPES -> BloodNamedElementImpl(node)
             type === BloodTypes.REFERENCE_EXPR -> BloodReferenceExprImpl(node)
+            type === BloodTypes.TYPE_ARGUMENT_LIST -> BloodTypeArgumentListImpl(node)
             BloodFieldLabels.isFieldLabelContainerType(type) -> BloodFieldLabelContainerImpl(node)
             else -> ASTWrapperPsiElement(node)
         }

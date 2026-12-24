@@ -1,31 +1,25 @@
-# Verification — Final Serial Clean Build (MAIN)
+# Verification
 
-Date: 2026-12-23
+Date: 2026-12-24, on uncommitted changes based on `3e20e46`.
 
-## Commands
-
-Run sequentially with `-PlocalIdePath="$HOME/Applications/IntelliJ IDEA.app"`:
-
-1. `./gradlew clean`
-2. `./gradlew test`
-3. `./gradlew buildPlugin`
-4. `./gradlew verifyPluginProjectConfiguration verifyPluginStructure`
-5. `./gradlew verifyPlugin`
-
-Result: all **BUILD SUCCESSFUL**.
+All commands ran with `-PlocalIdePath="$HOME/Applications/IntelliJ IDEA.app"` and succeeded.
 
 ## Tests
 
-**522 tests across 30 suites**, 0 failures, 0 errors, 0 skipped:
+`./gradlew test --rerun`: **686 tests across 39 suites**, 0 failures, 0 errors, 0 skipped.
 
 | Suite | Tests |
 | --- | ---: |
 | AdvancedAstSemantics | 8 |
 | Ambiguity | 11 |
+| Completion | 29 |
 | ContextualKeywordAst | 7 |
+| Corpus | 1 |
 | DestructuringParameter | 9 |
 | DumbModeProjectIndex | 5 |
-| DuplicateDeclarationAnnotator | 8 |
+| DuplicateDeclarationAnnotator | 11 |
+| EditorStructure | 12 |
+| EscapeAnnotation | 4 |
 | ExpressionAst | 21 |
 | ExtractFunction | 25 |
 | ExtractVariable | 23 |
@@ -40,41 +34,35 @@ Result: all **BUILD SUCCESSFUL**.
 | MemberRename | 15 |
 | MemberResolution | 49 |
 | NamesValidator | 3 |
-| ParserConformance | 21 |
-| ParserRegression | 4 |
 | Parser | 19 |
-| ProjectIndex | 6 |
+| ParserConformance | 21 |
+| ParserGrammar | 14 |
+| ParserRegression | 4 |
+| ProjectIndex | 12 |
 | RefactoringRegistration | 4 |
-| ResolutionRegression | 6 |
+| RefactoringSafety | 25 |
+| RenameSafety | 17 |
 | Resolution | 64 |
-| SafeDelete | 20 |
+| ResolutionRegression | 6 |
+| SafeDelete | 28 |
+| SemanticsRegression | 25 |
 | SyntaxError | 20 |
 | TypeInference | 55 |
-| **Total** | **522** |
+| Typing | 20 |
+| **Total** | **686** |
 
-Suite names omit the `Blood` prefix and `Test` suffix.
+Suite names omit the `Blood` prefix and `Test` suffix. `Corpus` does nothing unless `BLOOD_CORPUS` is set.
 
-Coverage includes full Pratt parser AST and diagnostics, semantic inference/member/field-label navigation, interpolation, all rename/find usages, safe delete/extract, duplicate diagnostics, and dumb-mode VFS fallback.
+## Official Blood sources
 
-Report: `build/reports/tests/test/index.html`
+`BloodCorpusTest` against `anomalyco/blood` v0.0.21: 5,959 files parsed, 0 with syntax errors.
 
 ## Plugin Verifier
 
-- Plugin Verifier 1.411 verdict: **Compatible**
-- Against: IU-263.9005.84 (IntelliJ IDEA 2026.3.2)
-- Deprecated API: 22 usages (21 `ReadAction.compute` + 1 `SafeDeleteProcessorDelegate.findConflicts`)
-- No compatibility, internal API, experimental API, or plugin structure problems reported.
-- Report: `build/reports/pluginVerifier/IU-263.9005.84/report.html`
-- Scope: only the locally installed IDE was verified; no remote or multi-IDE matrix was run.
+`./gradlew buildPlugin verifyPluginProjectConfiguration verifyPluginStructure verifyPlugin`: **Compatible** with
+IU-263.9005.84 (IntelliJ IDEA 2026.3.2). Only the locally installed IDE was verified.
 
-## Artifact
+## Not verified
 
-- Path: `build/distributions/ideablood-0.1.0.zip`
-- Size: 603271 bytes
-- SHA-256: `8477f5f4763537f7b845c77e2ef3ab4f75715f26234c78894ca9f8cffe31c2b4`
-- Subsequent rebuilds may produce different bytes and hash.
-
-## Notes
-
-- Only nonblocking local IDE layout warnings were observed; no plugin errors.
-- No interactive `runIde` UI smoke test was performed.
+- The plugin was not tried in a running IDE (`runIde`).
+- The GitHub Actions workflow has not run.

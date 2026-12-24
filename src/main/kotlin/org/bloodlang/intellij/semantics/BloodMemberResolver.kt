@@ -15,17 +15,30 @@ internal class BloodParamSig(
     val isSelf: Boolean,
 )
 
-class BloodSemanticSession(
+/**
+ * One view of a file's semantics over one project snapshot. Results are memoized, so a
+ * session must not outlive the PSI it was created for, nor be used by two threads at once.
+ */
+class BloodSemanticSession private constructor(
     val file: BloodFile,
     val model: BloodFileModel,
     val snapshot: BloodProjectIndex.Snapshot?,
+    private val root: BloodSemanticSession?,
 ) {
-    val ctx = BloodTypeContext(file, snapshot)
-    val semanticSnapshot: BloodSemanticProjectIndex.Snapshot? by lazy(LazyThreadSafetyMode.NONE) {
-        if (file.project.isDisposed) null else BloodSemanticProjectIndex.getInstance(file.project).snapshot()
-    }
+    constructor(file: BloodFile, snapshot: BloodProjectIndex.Snapshot?) :
+        this(file, BloodFileModel.get(file), snapshot, null)
+
+    private val related = HashMap<BloodFile, BloodSemanticSession>()
+    internal val guard: BloodInferenceGuard = root?.guard ?: BloodInferenceGuard()
     internal val members: BloodMemberResolver by lazy(LazyThreadSafetyMode.NONE) { BloodMemberResolver(this) }
     internal val inference: BloodExpressionInference by lazy(LazyThreadSafetyMode.NONE) { BloodExpressionInference(this) }
+
+    /** The session that infers expressions written in [other], where names resolve as that file sees them. */
+    internal fun forFile(other: BloodFile): BloodSemanticSession {
+        val owner = root ?: this
+        if (other == owner.file) return owner
+        return owner.related.getOrPut(other) { BloodSemanticSession(other, BloodFileModel.get(other), snapshot, owner) }
+    }
 }
 
 /**
@@ -49,9 +62,10 @@ internal class BloodMemberResolver(private val session: BloodSemanticSession) {
         refModel: BloodFileModel,
         isCall: Boolean,
     ): BloodMemberResolution? = when (receiver) {
-        is BloodReceiver.TypeQualifier -> resolveStatic(receiver.type, name, refFile, refModel, isCall)
+        is BloodReceiver.TypeQualifier -> resolveStatic(receiver.type, name, refFile, refModel)
         is BloodReceiver.Value -> resolveInstance(receiver.type, name, refFile, refModel, isCall)
-        is BloodReceiver.FunctionValue -> resolveInstanceOnCallableResult(receiver.callable, name, refFile, refModel, isCall)
+        is BloodReceiver.BuiltinMember -> resolveInstance(receiver.result, name, refFile, refModel, isCall)
+        is BloodReceiver.FunctionValue -> null
         is BloodReceiver.Constructor -> null
         is BloodReceiver.BuiltinFunction -> null
     }
@@ -65,7 +79,6 @@ internal class BloodMemberResolver(private val session: BloodSemanticSession) {
         name: String,
         refFile: BloodFile,
         refModel: BloodFileModel,
-        isCall: Boolean,
     ): BloodMemberResolution? {
         return when (type) {
             is BloodType.Resolved -> resolveStaticOnDecl(type, name, refFile, refModel)
@@ -102,16 +115,20 @@ internal class BloodMemberResolver(private val session: BloodSemanticSession) {
             }
         }
         // Companions / layers declared for the type: `fn Line.price`, `layer Greeter.Plain`.
-        val companions = BloodLookup.companionsForType(decl, name, refFile, refModel, session.snapshot)
-        val companion = BloodLookup.pickCompanionDecl(companions, refFile)
+        val companions = BloodLookup.companionsForType(decl, name, refModel, session.snapshot)
+        val companion = BloodLookup.pickCompanion(companions, refFile)
         if (companion != null) {
             return companionResolution(companion, type, receiverType = null, dropFirstParam = false, name = name)
         }
-        // A type alias delegates static members to its target.
+        implResolution(type, name, refFile, asMethod = false)?.let { return it }
         if (decl.kind === T.TYPE_ALIAS_DECL) {
-            val target = resolveAliasTarget(decl, type.args) ?: return null
-            if (target !is BloodType.Resolved || target.decl === decl) return null
-            return resolveStatic(target, name, refFile, refModel, false)
+            if (name == "check" && isRefinement(decl)) {
+                // `Percent.check(n)` tests the rule and answers an `Option`.
+                val result = BloodType.Builtin("Option", listOf(type))
+                return BloodMemberResolution(null, BloodReceiver.BuiltinMember(result), BloodMemberKind.BUILTIN)
+            }
+            val target = normalizeAliasType(type)
+            if (target != type) return resolveStatic(target, name, refFile, refModel)
         }
         return null
     }
@@ -191,14 +208,14 @@ internal class BloodMemberResolver(private val session: BloodSemanticSession) {
         isCall: Boolean,
     ): BloodMemberResolution? {
         return when (type) {
-            is BloodType.Resolved -> resolveInstanceOnResolved(type, name, refFile, refModel, isCall, HashSet())
+            is BloodType.Resolved -> resolveInstanceOnResolved(type, name, refFile, refModel, isCall)
             is BloodType.Builtin -> builtinMemberResolution(type, name)
             is BloodType.Slice -> builtinMemberResolution(BloodType.Slice(type.element), name)
             is BloodType.Array -> builtinMemberResolution(BloodType.Array(type.element, type.size), name)
             is BloodType.Tuple -> builtinMemberResolution(type, name)
             is BloodType.Function -> null
             is BloodType.TypeParam -> null
-            BloodType.Unknown -> null
+            BloodType.Unknown, BloodType.Never -> null
         }
     }
 
@@ -208,7 +225,6 @@ internal class BloodMemberResolver(private val session: BloodSemanticSession) {
         refFile: BloodFile,
         refModel: BloodFileModel,
         isCall: Boolean,
-        visitedAliases: MutableSet<PsiElement>,
     ): BloodMemberResolution? {
         val decl = type.decl
         val kind = decl.kind
@@ -238,64 +254,45 @@ internal class BloodMemberResolver(private val session: BloodSemanticSession) {
                     ownerType = type,
                     fixedEnv = declTypeEnv(decl, type.args),
                     receiverType = type,
-                    dropFirstParam = opFirstParamIsReceiver(op, type, refFile),
+                    dropFirstParam = opFirstParamIsReceiver(op, type),
                     kind = BloodMemberKind.OP,
                     name = name,
                 )
             }
             if (kind === T.LAYER_DECL) {
-                val serviceType = layerServiceType(decl, refFile)
-                if (serviceType != null) {
+                // A layer implements services only; following a layer here could loop.
+                val serviceType = layerServiceType(decl) as? BloodType.Resolved
+                if (serviceType != null && serviceType.decl.kind === T.SERVICE_DECL) {
                     val hit = resolveInstance(serviceType, name, refFile, refModel, isCall)
                     if (hit != null) return hit
                 }
             }
         }
 
-        // Operations declared in `impl ... for Decl` blocks targeting this type.
-        implResolution(type, name, refFile, isCall)?.let { return it }
-
         // Companions used as value-receiver methods: `line.price()` for `fn Line.price(l: Line)`.
-        val companions = BloodLookup.companionsForType(decl, name, refFile, refModel, session.snapshot)
+        val companions = BloodLookup.companionsForType(decl, name, refModel, session.snapshot)
         val compatible = companions.filter { cand ->
-            cand.kind === T.FN_DECL && companionReceiverCompatible(cand.element, type, refFile, refModel)
+            cand.kind === T.FN_DECL && companionReceiverCompatible(cand.element, type)
         }
-        val picked = BloodLookup.pickCompanionDecl(compatible, refFile)
+        val picked = BloodLookup.pickCompanion(compatible, refFile)
         if (picked != null) {
             return companionResolution(picked, type, receiverType = type, dropFirstParam = true, name = name)
         }
 
+        // A trait operation applies only when no companion has the name.
+        implResolution(type, name, refFile, asMethod = true)?.let { return it }
+
         if (fieldFallback != null) return fieldFallback
 
-        // Type alias: delegate to the aliased type.
-        if (kind === T.TYPE_ALIAS_DECL && visitedAliases.add(decl)) {
-            val target = resolveAliasTarget(decl, type.args)
-            if (target != null && !(target is BloodType.Resolved && target.decl === decl)) {
-                when (target) {
-                    is BloodType.Resolved -> {
-                        val hit = resolveInstanceOnResolved(target, name, refFile, refModel, isCall, visitedAliases)
-                        if (hit != null) return hit
-                    }
-                    is BloodType.Builtin -> return builtinMemberResolution(target, name)
-                    else -> {}
-                }
-            }
-        }
+        val target = normalizeAliasType(type)
+        if (target != type) return resolveInstance(target, name, refFile, refModel, isCall)
 
         // Builtin methods available on every type, such as `.clone()`.
         if (name == "clone") {
-            return BloodMemberResolution(null, BloodReceiver.Value(type), BloodMemberKind.BUILTIN)
+            return BloodMemberResolution(null, BloodReceiver.BuiltinMember(type), BloodMemberKind.BUILTIN)
         }
         return null
     }
-
-    private fun resolveInstanceOnCallableResult(
-        callable: BloodCallable,
-        name: String,
-        refFile: BloodFile,
-        refModel: BloodFileModel,
-        isCall: Boolean,
-    ): BloodMemberResolution? = null
 
     // ------------------------------------------------------------------
     // Companion functions / layers
@@ -344,7 +341,7 @@ internal class BloodMemberResolver(private val session: BloodSemanticSession) {
             }
             else -> {
                 val receiver = if (companion.kind in T.TYPE_LIKE_KINDS) {
-                    BloodReceiver.Value(BloodType.Resolved(element))
+                    BloodReceiver.TypeQualifier(BloodType.Resolved(element))
                 } else {
                     null
                 }
@@ -362,8 +359,6 @@ internal class BloodMemberResolver(private val session: BloodSemanticSession) {
     private fun companionReceiverCompatible(
         fnDecl: PsiElement,
         receiverType: BloodType,
-        refFile: BloodFile,
-        refModel: BloodFileModel,
     ): Boolean {
         val declFile = fnDecl.containingFile as? BloodFile ?: return false
         val ctx = BloodTypeContext(declFile, session.snapshot)
@@ -378,14 +373,14 @@ internal class BloodMemberResolver(private val session: BloodSemanticSession) {
         val params = parseParams(fnDecl, ctx, fnDecl.textRange.startOffset, env, receiverType)
         val first = params.firstOrNull() ?: return true
         if (first.isSelf) return true
-        return receiverTypesCompatible(first.type, receiverType, refFile, refModel)
+        return receiverTypesCompatible(first.type, receiverType)
     }
 
-    private fun receiverTypesCompatible(pattern: BloodType, actual: BloodType, refFile: BloodFile, refModel: BloodFileModel): Boolean {
+    private fun receiverTypesCompatible(pattern: BloodType, actual: BloodType): Boolean {
         if (pattern == BloodType.Unknown) return true
         if (pattern is BloodType.TypeParam) return true
-        val p = normalizeAlias(pattern)
-        val a = normalizeAlias(actual)
+        val p = normalizeAliasType(pattern)
+        val a = normalizeAliasType(actual)
         return when {
             p is BloodType.Resolved && a is BloodType.Resolved -> p.decl === a.decl
             p is BloodType.Builtin && a is BloodType.Builtin -> p.name == a.name
@@ -494,54 +489,40 @@ internal class BloodMemberResolver(private val session: BloodSemanticSession) {
     // ------------------------------------------------------------------
 
     private fun implResolution(
-        receiverType: BloodType.Resolved,
+        type: BloodType.Resolved,
         name: String,
         refFile: BloodFile,
-        isCall: Boolean,
+        asMethod: Boolean,
     ): BloodMemberResolution? {
-        val decl = receiverType.decl
-        val records = implRecordsFor(decl, refFile, session.semanticSnapshot)
-        if (records.isEmpty()) return null
         val hits = ArrayList<BloodMemberResolution>()
-        for (impl in records) {
+        for (impl in implRecordsFor(type.decl, refFile, session.snapshot)) {
             val implFile = impl.file
-            val implCtx = BloodTypeContext(implFile, session.snapshot)
-            val implItems = BloodPsiNav.significantChildren(impl.element)
-            val patternEnv = HashMap<String, BloodType>()
-            for (p in impl.typeParamNames) patternEnv[p] = BloodType.TypeParam(p)
+            val bindable = impl.typeParamNames.toSet()
             val targetPattern = BloodTypeSyntax.parseTypeItems(
-                implItems,
+                BloodPsiNav.significantChildren(impl.element),
                 impl.targetStartIndex,
                 impl.targetEndIndex,
-                implCtx,
+                BloodTypeContext(implFile, session.snapshot),
                 impl.element.textRange.startOffset,
-                patternEnv,
+                bindable.associateWith { BloodType.TypeParam(it) },
                 null,
             )
+            // `impl Get for Box<str>` says nothing about a `Box<u64>`.
+            if (targetPattern != null && !BloodTypeUnify.mayMatch(targetPattern, type, bindable)) continue
             val fixedEnv = HashMap<String, BloodType>()
-            if (targetPattern is BloodType.Resolved && targetPattern.decl === decl) {
-                val bindable = impl.typeParamNames.toSet()
-                if (targetPattern.args.size == receiverType.args.size) {
-                    for (i in targetPattern.args.indices) {
-                        BloodTypeUnify.unify(targetPattern.args[i], receiverType.args[i], fixedEnv, bindable)
-                    }
-                }
-            }
+            if (targetPattern != null) BloodTypeUnify.unify(targetPattern, type, fixedEnv, bindable)
             // Also keep any remaining impl type params as unresolved names.
-            for (p in impl.typeParamNames) {
-                if (!fixedEnv.containsKey(p)) fixedEnv[p] = BloodType.TypeParam(p)
-            }
+            for (p in bindable) fixedEnv.putIfAbsent(p, BloodType.TypeParam(p))
             for (op in BloodPsiNav.directChildrenOfType(impl.element, T.OP_DECL)) {
                 val opName = BloodMemberNames.nameOf(op) ?: continue
                 if (opName != name) continue
-                val dropFirst = opFirstParamIsReceiver(op, receiverType, refFile)
                 val callable = BloodCallable(
                     declaration = op,
                     file = implFile,
-                    ownerType = receiverType,
+                    ownerType = type,
                     fixedEnv = fixedEnv,
-                    receiverType = receiverType,
-                    dropFirstParam = dropFirst,
+                    receiverType = type.takeIf { asMethod },
+                    dropFirstParam = asMethod && opFirstParamIsReceiver(op, type),
                 )
                 val target = BloodMemberNames.nameElement(op, name) ?: op
                 hits.add(BloodMemberResolution(target, BloodReceiver.FunctionValue(callable), BloodMemberKind.OP))
@@ -585,7 +566,6 @@ internal class BloodMemberResolver(private val session: BloodSemanticSession) {
     /** The name target of a named field of an enum struct variant. */
     fun variantFieldNameElement(
         enumDecl: BloodNamedElementImpl,
-        args: List<BloodType>,
         variantName: String,
         fieldName: String,
     ): PsiElement? {
@@ -650,49 +630,50 @@ internal class BloodMemberResolver(private val session: BloodSemanticSession) {
         return env
     }
 
-    fun aliasTargetType(alias: BloodNamedElementImpl, args: List<BloodType>): BloodType? {
-        val file = alias.containingFile as? BloodFile ?: return null
-        val ctx = BloodTypeContext(file, session.snapshot)
-        val items = BloodPsiNav.significantChildren(alias)
-        var eq = -1
-        for (i in items.indices) {
-            if (items[i].node.elementType === T.EQ) {
-                eq = i
-                break
-            }
-        }
+    /**
+     * True for `type Percent = u64 where ..`. Such a type is distinct from its base: it has none
+     * of the base's fields, methods or variants, and only converts to it.
+     */
+    private fun isRefinement(alias: BloodNamedElementImpl): Boolean =
+        BloodPsiNav.significantChildren(alias).any { isWhere(it) }
+
+    private fun isWhere(element: PsiElement): Boolean {
+        val type = element.node.elementType
+        return (type === T.CONTEXTUAL_KEYWORD || type === T.KEYWORD) && element.text == "where"
+    }
+
+    private fun aliasBase(type: BloodType.Resolved): BloodType? {
+        val file = type.decl.containingFile as? BloodFile ?: return null
+        val items = BloodPsiNav.significantChildren(type.decl)
+        val eq = items.indexOfFirst { it.node.elementType === T.EQ }
         if (eq < 0) return null
-        var end = items.size
-        for (i in eq + 1 until items.size) {
-            val el = items[i]
-            val type = el.node.elementType
-            if (type === T.CONTEXTUAL_KEYWORD && el.text == "where") {
-                end = i
-                break
-            }
-            if (type === T.KEYWORD && el.text == "where") {
-                end = i
-                break
-            }
-        }
-        val env = declTypeEnv(alias, args)
+        val where = items.indexOfFirst { isWhere(it) }
         return BloodTypeSyntax.parseTypeItems(
-            items, eq + 1, end, ctx, alias.textRange.startOffset, env, null,
+            items, eq + 1, if (where > eq) where else items.size, BloodTypeContext(file, session.snapshot),
+            type.decl.textRange.startOffset, declTypeEnv(type.decl, type.args), null,
         )
     }
 
-    fun resolveAliasTarget(alias: BloodNamedElementImpl, args: List<BloodType>): BloodType? =
-        aliasTargetType(alias, args)
+    /**
+     * Follows aliases to the type they stand for. A refinement is a type of its own and is kept.
+     * An alias that leads back to itself stands for nothing and is returned unchanged.
+     */
+    fun normalizeAliasType(type: BloodType): BloodType = followAliases(type) { !isRefinement(it) }
 
-    private fun normalizeAlias(type: BloodType, visited: MutableSet<PsiElement> = HashSet()): BloodType {
-        if (type !is BloodType.Resolved) return type
-        if (type.decl.kind !== T.TYPE_ALIAS_DECL) return type
-        if (!visited.add(type.decl)) return type
-        val target = aliasTargetType(type.decl, type.args) ?: return type
-        return normalizeAlias(target, visited)
+    /** The type arithmetic on [type] yields: refinements compute in their base type. */
+    fun arithmeticType(type: BloodType): BloodType = followAliases(type) { true }
+
+    private fun followAliases(type: BloodType, follow: (BloodNamedElementImpl) -> Boolean): BloodType {
+        val visited = HashSet<PsiElement>()
+        var current = type
+        while (current is BloodType.Resolved && current.decl.kind === T.TYPE_ALIAS_DECL && follow(current.decl)) {
+            if (!visited.add(current.decl)) return type
+            current = aliasBase(current) ?: return current
+        }
+        return current
     }
 
-    private fun layerServiceType(layer: BloodNamedElementImpl, refFile: BloodFile): BloodType? {
+    private fun layerServiceType(layer: BloodNamedElementImpl): BloodType? {
         val file = layer.containingFile as? BloodFile ?: return null
         val ctx = BloodTypeContext(file, session.snapshot)
         val items = BloodPsiNav.significantChildren(layer)
@@ -755,7 +736,7 @@ internal class BloodMemberResolver(private val session: BloodSemanticSession) {
         return parseParams(op, ctx, op.textRange.startOffset, env, ownerType)
     }
 
-    private fun opFirstParamIsReceiver(op: PsiElement, ownerType: BloodType, refFile: BloodFile): Boolean {
+    private fun opFirstParamIsReceiver(op: PsiElement, ownerType: BloodType): Boolean {
         if (opDeclaresSelfReceiver(op)) return true
         val file = op.containingFile as? BloodFile ?: session.file
         val ctx = BloodTypeContext(file, session.snapshot)
@@ -764,7 +745,7 @@ internal class BloodMemberResolver(private val session: BloodSemanticSession) {
         val params = parseParams(op, ctx, op.textRange.startOffset, env, ownerType)
         val first = params.firstOrNull() ?: return false
         if (first.isSelf) return true
-        return receiverTypesCompatible(first.type, ownerType, refFile, session.model)
+        return receiverTypesCompatible(first.type, ownerType)
     }
 
     fun opDeclaresSelfReceiver(op: PsiElement): Boolean {
@@ -966,15 +947,8 @@ internal class BloodMemberResolver(private val session: BloodSemanticSession) {
     }
 
     // ------------------------------------------------------------------
-    // Builtin / prelude member types
-    // ------------------------------------------------------------------
-
-    // ------------------------------------------------------------------
     // Expected-type / variant / unification helpers
     // ------------------------------------------------------------------
-
-    /** Normalizes a type alias to its aliased type (preserving concrete arguments). */
-    fun normalizeAliasType(type: BloodType): BloodType = normalizeAlias(type)
 
     /**
      * Resolves an enum variant on an expected type only: project enum
@@ -999,10 +973,12 @@ internal class BloodMemberResolver(private val session: BloodSemanticSession) {
     /**
      * Unifies compatible result/branch types. Returns `null` when two types
      * are incompatible or one of them is unknown, so a caller never picks a
-     * random branch type.
+     * random branch type. A branch that leaves (`return`, `fail`, ..) has no say.
      */
-    fun unifyResultTypes(types: List<BloodType>): BloodType? {
-        if (types.isEmpty()) return null
+    fun unifyResultTypes(allTypes: List<BloodType>): BloodType? {
+        if (allTypes.isEmpty()) return null
+        val types = allTypes.filter { it != BloodType.Never }
+        if (types.isEmpty()) return BloodType.Never
         var result: BloodType = types[0]
         if (result == BloodType.Unknown) return null
         for (i in 1 until types.size) {
@@ -1019,7 +995,7 @@ internal class BloodMemberResolver(private val session: BloodSemanticSession) {
         if (na == BloodType.Unknown || nb == BloodType.Unknown) return null
         if (na is BloodType.TypeParam) return nb
         if (nb is BloodType.TypeParam) return na
-        if (na.displayName() == nb.displayName()) return na
+        if (na == nb) return na
         return when {
             na is BloodType.Resolved && nb is BloodType.Resolved && na.decl === nb.decl -> {
                 when {
@@ -1116,30 +1092,24 @@ internal class BloodMemberResolver(private val session: BloodSemanticSession) {
         }
     }
 
-    /** Expected type of a named argument (`label: value` / `label = value`). */
-    fun expectedNamedArgumentType(receiver: BloodReceiver, label: String): BloodType? {
-        return when (receiver) {
-            is BloodReceiver.FunctionValue -> {
-                val callable = receiver.callable
-                val ctx = BloodTypeContext(callable.file, session.snapshot)
-                val env = HashMap<String, BloodType>(callable.fixedEnv)
-                for (p in BloodTypeSyntax.typeParamNamesOf(callable.declaration)) {
-                    if (!env.containsKey(p)) env[p] = BloodType.TypeParam(p)
-                }
-                val params = parseParams(
-                    callable.declaration, ctx, callable.declaration.textRange.startOffset,
-                    env, callable.ownerType,
-                )
-                params.firstOrNull { it.name == label && !it.isSelf }?.type
-            }
-            is BloodReceiver.Constructor -> {
-                substituteConstructorField(receiver.info, receiver.info.namedFieldTypes[label])
-            }
-            else -> null
-        }
+    /**
+     * Expected type of a labelled argument. Labels fill the fields of one options struct, the
+     * parameter that follows the [positionalCount] unlabelled arguments: `row(1, gap: 3)` passes
+     * `gap` to `fn row(a: u64, o: Opt)`.
+     */
+    fun expectedLabelledArgumentType(receiver: BloodReceiver, label: String, positionalCount: Int): BloodType? {
+        val options = expectedArgumentType(receiver, positionalCount) ?: return null
+        return structFieldType(options, label)
     }
 
-    private fun substituteConstructorField(info: BloodConstructorInfo, raw: BloodType?): BloodType? {
+    /** Declared type of field [name] on the struct type [type]. */
+    fun structFieldType(type: BloodType, name: String): BloodType? {
+        val struct = normalizeAliasType(type) as? BloodType.Resolved ?: return null
+        if (struct.decl.kind !== T.STRUCT_DECL) return null
+        return findField(struct.decl, name)?.let { fieldTypeOf(struct.decl, it, struct.args) }
+    }
+
+    fun substituteConstructorField(info: BloodConstructorInfo, raw: BloodType?): BloodType? {
         if (raw == null) return null
         if (info.genericParamNames.isNotEmpty() && info.qualifierArgs.size == info.genericParamNames.size) {
             val env = HashMap<String, BloodType>()
@@ -1248,7 +1218,7 @@ internal class BloodMemberResolver(private val session: BloodSemanticSession) {
 
     fun builtinMemberResolution(owner: BloodType, name: String): BloodMemberResolution? {
         val result = builtinMemberType(owner, name) ?: return null
-        return BloodMemberResolution(null, BloodReceiver.Value(result), BloodMemberKind.BUILTIN)
+        return BloodMemberResolution(null, BloodReceiver.BuiltinMember(result), BloodMemberKind.BUILTIN)
     }
 
     fun builtinMemberType(owner: BloodType, name: String): BloodType? {
@@ -1407,11 +1377,12 @@ internal class BloodMemberResolver(private val session: BloodSemanticSession) {
             return BloodType.Builtin(typeName, names.take(arity).map { BloodType.TypeParam(it) })
         }
         return when (typeName) {
-            "Vec" -> when (name) {
-                "new", "with_capacity", "from_*" -> withArgs(1)
-                "default" -> withArgs(1)
-                else -> null
-            }
+            "Vec" ->
+                if (name == "new" || name == "with_capacity" || name == "default" || name.startsWith("from_")) {
+                    withArgs(1)
+                } else {
+                    null
+                }
             "Map", "OrderedMap" -> when (name) {
                 "new", "with_capacity", "default" -> withArgs(2)
                 else -> null
@@ -1455,89 +1426,42 @@ internal class BloodMemberResolver(private val session: BloodSemanticSession) {
     // ------------------------------------------------------------------
 
     /**
-     * Infers the type bound by a pattern binder from a scrutinee type:
-     * enum variant payloads (`.Some(v)`, `Shape.Pt(x, y)`), struct fields
-     * (`Row { n }`, `Row { n: count }`) and prelude `Option`/`Result`.
+     * What the pattern head [names] takes apart when matched against [type]: a struct's fields, or
+     * the payload of a variant. `null` when the head does not name [type].
      */
-    fun patternBinderType(
-        scrutineeType: BloodType?,
-        patternItems: List<PsiElement>,
-        binder: PsiElement,
-    ): BloodType? {
-        if (scrutineeType == null) return null
-        val binderIdx = patternItems.indexOfFirst { it === binder }
-        if (binderIdx < 0) return null
-
-        // Explicit label `field: binder`.
-        var explicitLabel: String? = null
-        if (binderIdx >= 2 && patternItems[binderIdx - 1].node.elementType === T.COLON) {
-            explicitLabel = identifierText(patternItems[binderIdx - 2])
+    fun patternShape(type: BloodType, names: List<PsiElement>, leadingDot: Boolean): BloodPatternShape? {
+        val matched = normalizeAliasType(type)
+        if (matched is BloodType.Resolved && matched.decl.kind === T.STRUCT_DECL) {
+            if (leadingDot || names.isNotEmpty() && !namesType(names, matched)) return null
+            return BloodPatternShape(
+                positional = emptyList(),
+                fieldType = { structFieldType(matched, it) },
+                fieldTarget = { findFieldNameElement(matched.decl, it) },
+            )
         }
-        // Variant / type name: the last reference before the binder.
-        var variantName: String? = null
-        for (i in 0 until binderIdx) {
-            val el = patternItems[i]
-            val type = el.node.elementType
-            if (type === T.REFERENCE_EXPR) variantName = T.semanticName(el.text)
-            if (type === T.CONTEXTUAL_KEYWORD && el.text == "is") variantName = null
-        }
-        val binderName = (binder as? BloodNamedElementImpl)?.semanticName ?: BloodMemberNames.nameOf(binder)
-        val position = patternItems.subList(0, binderIdx).count { it.node.elementType === T.BINDER }
-
-        val normalized = if (scrutineeType is BloodType.Resolved && scrutineeType.decl.kind === T.TYPE_ALIAS_DECL) {
-            normalizeAlias(scrutineeType)
-        } else {
-            scrutineeType
-        }
-
-        if (normalized is BloodType.Resolved) {
-            val decl = normalized.decl
-            if (decl.kind === T.STRUCT_DECL) {
-                val key = explicitLabel ?: binderName ?: return null
-                val field = findField(decl, key) ?: return null
-                return fieldTypeOf(decl, field, normalized.args)
-            }
-            if (decl.kind === T.ENUM_DECL && variantName != null) {
-                val res = variantResolution(decl, normalized.args, variantName) ?: return null
-                val info = (res.receiver as? BloodReceiver.Constructor)?.info ?: return null
-                if (explicitLabel != null) return info.namedFieldTypes[explicitLabel]
-                if (binderName != null && info.namedFieldTypes.containsKey(binderName)) {
-                    return info.namedFieldTypes[binderName]
-                }
-                return info.payloadTypes.getOrNull(position)
-            }
-        }
-        if (normalized is BloodType.Tuple) {
-            if (explicitLabel != null) return null
-            return normalized.elements.getOrNull(position)
-        }
-        if (normalized is BloodType.Builtin) {
-            if (normalized.name == "Option") {
-                if (variantName == null || variantName == "Some") {
-                    if (explicitLabel != null && explicitLabel != "value") return null
-                    return normalized.args.getOrNull(0) ?: BloodType.TypeParam("T")
-                }
-                return null
-            }
-            if (normalized.name == "Result") {
-                val payload = when (variantName) {
-                    "Ok" -> 0
-                    "Err" -> 1
-                    else -> return null
-                }
-                if (explicitLabel != null && explicitLabel != if (payload == 0) "value" else "error") return null
-                return normalized.args.getOrNull(payload)
-                    ?: BloodType.TypeParam(if (payload == 0) "T" else "E")
-            }
-        }
-        return null
+        val variant = names.lastOrNull()?.let { T.semanticName(it.text) } ?: return null
+        if (!leadingDot && names.size > 1 && !namesType(names.dropLast(1), matched)) return null
+        val info = (resolveVariantOnType(matched, variant)?.receiver as? BloodReceiver.Constructor)?.info ?: return null
+        val payload = info.payloadTypes.map { substituteConstructorField(info, it) ?: BloodType.Unknown }
+        return BloodPatternShape(
+            positional = if (info.namedFieldTypes.isEmpty() || payload.size == 1) payload else emptyList(),
+            fieldType = { substituteConstructorField(info, info.namedFieldTypes[it]) },
+            fieldTarget = { field -> info.enumDecl?.let { variantFieldNameElement(it, variant, field) } },
+        )
     }
 
-    private fun identifierText(element: PsiElement): String? {
-        if (element.node.elementType === T.IDENTIFIER) return T.semanticName(element.text)
-        if (element.node.elementType === T.REFERENCE_EXPR) return T.semanticName(element.text)
-        val leaf = BloodMemberNames.nameElement(element)
-        return leaf?.text?.let { T.semanticName(it) } ?: BloodMemberNames.nameOf(element)
+    /** Whether the written path [names] is a spelling of [type]. */
+    private fun namesType(names: List<PsiElement>, type: BloodType): Boolean {
+        val last = T.semanticName(names.last().text)
+        if (last == "Self") return true
+        if (type is BloodType.Builtin) return last == type.name
+        if (type !is BloodType.Resolved) return false
+        if (last == type.decl.semanticName) return true
+        val named = BloodLookup.resolvePath(
+            names.map { T.semanticName(it.text) }, names[0].textRange.startOffset,
+            session.file, session.model, session.snapshot,
+        ) ?: return false
+        return (normalizeAliasType(BloodType.Resolved(named.element)) as? BloodType.Resolved)?.decl === type.decl
     }
 
     // ------------------------------------------------------------------

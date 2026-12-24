@@ -3,12 +3,17 @@ package org.bloodlang.intellij.resolve
 import com.intellij.lang.ASTNode
 import com.intellij.openapi.util.TextRange
 import com.intellij.psi.PsiElement
+import com.intellij.psi.PsiFileFactory
 import com.intellij.psi.PsiReferenceBase
 import com.intellij.psi.impl.source.tree.LeafPsiElement
 import com.intellij.psi.tree.IElementType
 import com.intellij.psi.TokenType
+import com.intellij.psi.util.PsiTreeUtil
+import org.bloodlang.intellij.BloodFileType
 import org.bloodlang.intellij.BloodTypes as T
+import org.bloodlang.intellij.psi.BloodFile
 import org.bloodlang.intellij.semantics.BloodSemantics
+import org.bloodlang.intellij.semantics.BloodType
 
 /**
  * Reference from a named field label or shorthand field use to the inferred
@@ -22,7 +27,10 @@ import org.bloodlang.intellij.semantics.BloodSemantics
  *    (`Point { x }`), where it is a secondary reference alongside the ordinary
  *    value/local reference;
  *  * a pattern shorthand `BINDER` (`Point { x }` in a match/catch/let pattern),
- *    where the same spelling also declares a local binding.
+ *    where the same spelling also declares a local binding;
+ *  * a call label (`row("a", gap: 2)`): labeled arguments build the struct of
+ *    the callee's last parameter, so a label names a field of that struct, not
+ *    a parameter.
  *
  * Resolution is delegated to [BloodSemantics.resolveFieldLabelTarget], which
  * anchors the lookup to the inferred owner type and returns `null` for unknown
@@ -31,7 +39,7 @@ import org.bloodlang.intellij.semantics.BloodSemantics
 class BloodFieldReference(
     element: PsiElement,
     range: TextRange,
-    private val labelElement: PsiElement?,
+    private var labelElement: PsiElement?,
 ) : PsiReferenceBase<PsiElement>(element, range, true) {
 
     constructor(element: PsiElement) : this(element, identifierRangeIn(element), null)
@@ -39,13 +47,38 @@ class BloodFieldReference(
     /** The PSI element handed to [BloodSemantics.resolveFieldLabelTarget]. */
     private fun label(): PsiElement = labelElement ?: element
 
-    override fun resolve(): PsiElement? = BloodSemantics.resolveFieldLabelTarget(label())
+    override fun resolve(): PsiElement? {
+        val label = label()
+        val argument = label.parent
+        return if (argument?.node?.elementType === T.NAMED_ARGUMENT) {
+            resolveCallLabel(argument, T.semanticName(label.text))
+        } else {
+            BloodSemantics.resolveFieldLabelTarget(label)
+        }
+    }
+
+    private fun resolveCallLabel(argument: PsiElement, name: String): PsiElement? {
+        val arguments = argument.parent ?: return null
+        val call = arguments.parent?.takeIf { it.node.elementType === T.CALL_EXPR } ?: return null
+        val callee = call.firstChild ?: return null
+        val index = arguments.children.count { it.node.elementType === T.ARGUMENT }
+        val options = BloodSemantics.withSession(call.containingFile as? BloodFile ?: return null) { session ->
+            session.inference.inferReceiverAt(callee)?.let { session.members.expectedArgumentType(it, index) }
+        } as? BloodType.Resolved ?: return null
+        return options.decl.fields.firstOrNull { it.semanticName == name }
+    }
 
     override fun handleElementRename(newElementName: String): PsiElement {
         val labelNode = label()
+        if (BloodFieldLabels.isShorthandReference(labelNode) || BloodFieldLabels.isPatternShorthandBinder(labelNode)) {
+            // The name keeps standing for the value: `Point { x }` becomes `Point { newName: x }`.
+            BloodFieldLabels.insertLabel(labelNode, newElementName)
+            return element
+        }
         val leaf = identifierLeaf(labelNode) ?: return element
         if (leaf is LeafPsiElement) {
             val replacement = leaf.replaceWithText(newElementName)
+            if (labelElement != null) labelElement = replacement.psi
             return if (leaf === element) replacement.psi else element
         }
         val node = leaf.node ?: return element
@@ -92,7 +125,7 @@ class BloodFieldReference(
 /**
  * Structural recognition of field labels and shorthand fields. All checks are
  * anchored to the syntactic owner (`STRUCT_LITERAL` or a pattern container)
- * and to the containing `{ ... }` entry list, so named-argument labels,
+ * and to the containing `{ ... }` entry list, or to a `NAMED_ARGUMENT`, so
  * attributes, declaration names and unrelated identifiers never qualify.
  */
 object BloodFieldLabels {
@@ -117,7 +150,7 @@ object BloodFieldLabels {
 
     /** True for element types whose PSI exposes explicit field-label references. */
     fun isFieldLabelContainerType(type: IElementType): Boolean =
-        type === T.STRUCT_LITERAL || type in PATTERN_CONTAINERS
+        type === T.STRUCT_LITERAL || type === T.NAMED_ARGUMENT || type in PATTERN_CONTAINERS
 
     /**
      * Builds field references for every explicit `field:` label that is a
@@ -156,9 +189,34 @@ object BloodFieldLabels {
         return isShorthandPosition(node)
     }
 
+    /**
+     * Writes `label: ` in front of the shorthand field [shorthand]. A value in a
+     * literal becomes the `PATH_EXPR` the parser builds after a label; the
+     * returned node holds the name that is now only the value.
+     */
+    fun insertLabel(shorthand: PsiElement, label: String, valueName: String? = null): PsiElement {
+        val parent = shorthand.node.treeParent
+        val text = "fn f() { P { $label: ${valueName ?: shorthand.text} } }"
+        val sample = PsiFileFactory.getInstance(shorthand.project).createFileFromText("label.blood", BloodFileType, text)
+        val literal = PsiTreeUtil.collectElements(sample) { it.node.elementType === T.STRUCT_LITERAL }.single().node
+        val entry = generateSequence(literal.firstChildNode) { it.treeNext }.dropWhile { it.elementType !== T.IDENTIFIER }
+            .takeWhile { it.firstChildNode == null }.map { it.copyElement() }.toList()
+        var anchor = shorthand.node
+        if (anchor.elementType === T.REFERENCE_EXPR) {
+            val value = generateSequence(literal.firstChildNode) { it.treeNext }.first { it.firstChildNode != null }.copyElement()
+            parent.replaceChild(anchor, value)
+            anchor = value
+        }
+        entry.forEach { parent.addChild(it, anchor) }
+        return anchor.psi
+    }
+
     /** True when [element] (or its containing composite) is in an explicit label slot. */
     private fun isExplicitLabelPosition(parent: ASTNode, node: ASTNode): Boolean {
         val parentType = parent.elementType
+        if (parentType === T.NAMED_ARGUMENT) {
+            return parent.firstChildNode === node && nextSignificant(node)?.elementType === T.COLON
+        }
         val patternContext = parentType in PATTERN_CONTAINERS
         if (parentType !== T.STRUCT_LITERAL && !patternContext) return false
         if (patternContext && !isBeforePatternBody(parent, node)) return false

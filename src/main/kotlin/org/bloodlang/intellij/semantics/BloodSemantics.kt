@@ -3,8 +3,9 @@ package org.bloodlang.intellij.semantics
 import com.intellij.psi.PsiElement
 import org.bloodlang.intellij.psi.BloodFile
 import org.bloodlang.intellij.psi.BloodReferenceExprImpl
-import org.bloodlang.intellij.resolve.BloodFileModel
 import org.bloodlang.intellij.resolve.BloodProjectIndex
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
 
 /**
  * Public facade for Blood's native semantic model.
@@ -15,10 +16,33 @@ import org.bloodlang.intellij.resolve.BloodProjectIndex
  */
 object BloodSemantics {
 
-    fun session(file: BloodFile): BloodSemanticSession {
-        val model = BloodFileModel.get(file)
+    /**
+     * Runs [action] with a session for [file]. Sessions are reused, one thread at a
+     * time, for as long as the project snapshot and the file stay unchanged.
+     */
+    fun <R> withSession(file: BloodFile, action: (BloodSemanticSession) -> R): R {
         val snapshot = BloodProjectIndex.getInstance(file.project).snapshot()
-        return BloodSemanticSession(file, model, snapshot)
+            ?: return action(BloodSemanticSession(file, null))
+        return snapshot.semanticsOf(file).withSession(action)
+    }
+
+    /**
+     * The target of [element], resolved at most once per project snapshot. The
+     * platform's `ResolveCache` is not used because it only follows PSI changes, while
+     * targets also change when files join or leave the workspace inventory.
+     */
+    internal fun cachedTarget(
+        file: BloodFile,
+        element: PsiElement,
+        resolve: (BloodSemanticSession) -> PsiElement?,
+    ): PsiElement? {
+        val snapshot = BloodProjectIndex.getInstance(file.project).snapshot()
+            ?: return resolve(BloodSemanticSession(file, null))
+        val semantics = snapshot.semanticsOf(file)
+        semantics.targets[element]?.let { return it.element }
+        val target = semantics.withSession(resolve)
+        semantics.targets[element] = BloodFileSemantics.Target(target)
+        return target
     }
 
     /**
@@ -36,22 +60,7 @@ object BloodSemantics {
     /** Infers the value type of [reference] in its current expression context. */
     fun inferTypeAt(reference: BloodReferenceExprImpl): BloodType? {
         val file = reference.containingFile as? BloodFile ?: return null
-        return session(file).inference.inferReferenceType(reference)
-    }
-
-    /**
-     * Resolves the semantic receiver (a value type, type qualifier, callable or
-     * variant constructor) for [reference] in its expression context.
-     */
-    fun receiverAt(reference: BloodReferenceExprImpl): BloodReceiver? {
-        val file = reference.containingFile as? BloodFile ?: return null
-        return session(file).inference.inferReferenceReceiver(reference)
-    }
-
-    /** Infers the type of the expression that ends immediately before [element]. */
-    fun inferTypeBefore(element: PsiElement): BloodType? {
-        val file = element.containingFile as? BloodFile ?: return null
-        return session(file).inference.inferReceiverBeforeDot(element)?.asValueType()
+        return withSession(file) { it.inference.inferReferenceType(reference) }
     }
 
     /**
@@ -61,7 +70,7 @@ object BloodSemantics {
      */
     fun resolveFieldLabelTarget(labelElement: PsiElement): PsiElement? {
         val file = labelElement.containingFile as? BloodFile ?: return null
-        return session(file).inference.resolveFieldLabelTarget(labelElement)
+        return withSession(file) { it.inference.resolveFieldLabelTarget(labelElement) }
     }
 
     /**
@@ -70,6 +79,26 @@ object BloodSemantics {
      */
     fun inferBindingType(element: PsiElement): BloodType? {
         val file = element.containingFile as? BloodFile ?: return null
-        return session(file).inference.inferBindingType(element)
+        return withSession(file) { it.inference.inferBindingType(element) }
+    }
+}
+
+/** Results derived from one state of [file] and one project snapshot. */
+internal class BloodFileSemantics(private val file: BloodFile, private val snapshot: BloodProjectIndex.Snapshot) {
+    class Target(val element: PsiElement?)
+
+    private val fileStamp = file.modificationStamp
+    private val idleSessions = ConcurrentLinkedQueue<BloodSemanticSession>()
+    val targets = ConcurrentHashMap<PsiElement, Target>()
+
+    /** False after an edit the project index does not track (a file outside the workspace). */
+    val isCurrent: Boolean get() = file.modificationStamp == fileStamp
+
+    fun <R> withSession(action: (BloodSemanticSession) -> R): R {
+        val session = idleSessions.poll() ?: BloodSemanticSession(file, snapshot)
+        val result = action(session)
+        // A session interrupted by an exception is dropped.
+        idleSessions.add(session)
+        return result
     }
 }

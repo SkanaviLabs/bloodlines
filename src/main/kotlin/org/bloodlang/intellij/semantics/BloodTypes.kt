@@ -16,6 +16,9 @@ import org.bloodlang.intellij.psi.BloodNamedElementImpl
 sealed class BloodType {
     object Unknown : BloodType()
 
+    /** The type of an expression that never yields a value (`return`, `break`, `continue`, `fail`). */
+    object Never : BloodType()
+
     /** A type declared in the project (struct, enum, trait, service, layer, bundle or type alias). */
     data class Resolved(
         val decl: BloodNamedElementImpl,
@@ -44,6 +47,7 @@ sealed class BloodType {
 
     fun displayName(): String = when (this) {
         Unknown -> "?"
+        Never -> "!"
         is Resolved -> {
             val base = decl.semanticName ?: "?"
             if (args.isEmpty()) base else "$base<${args.joinToString(", ") { it.displayName() }}>"
@@ -57,7 +61,7 @@ sealed class BloodType {
     }
 
     fun substitute(bindings: Map<String, BloodType>): BloodType = when (this) {
-        Unknown -> this
+        Unknown, Never -> this
         is TypeParam -> bindings[name] ?: this
         is Resolved -> if (args.isEmpty()) this else Resolved(decl, args.map { it.substitute(bindings) })
         is Builtin -> if (args.isEmpty()) this else Builtin(name, args.map { it.substitute(bindings) })
@@ -81,7 +85,8 @@ sealed class BloodType {
  *  * [TypeQualifier] — a type name used as a qualifier (`Shape`, `shop.Line`, `Self`),
  *  * [FunctionValue] — a function/operation/companion reference (before or after a call),
  *  * [Constructor] — an enum variant reference (before or after construction),
- *  * [BuiltinFunction] — a prelude companion function with no project PSI declaration.
+ *  * [BuiltinFunction] — a prelude companion function with no project PSI declaration,
+ *  * [BuiltinMember] — a prelude member, read (`xs.len`) or called (`xs.len()`) for the same type.
  */
 sealed class BloodReceiver {
     data class Value(val type: BloodType) : BloodReceiver()
@@ -89,11 +94,13 @@ sealed class BloodReceiver {
     data class FunctionValue(val callable: BloodCallable) : BloodReceiver()
     data class Constructor(val info: BloodConstructorInfo) : BloodReceiver()
     data class BuiltinFunction(val ownerType: BloodType, val name: String) : BloodReceiver()
+    data class BuiltinMember(val result: BloodType) : BloodReceiver()
 }
 
 /** Converts an expression receiver to its value type when used in value position. */
 fun BloodReceiver.asValueType(): BloodType? = when (this) {
     is BloodReceiver.Value -> type
+    is BloodReceiver.BuiltinMember -> result
     is BloodReceiver.Constructor -> info.constructedType(emptyList())
     is BloodReceiver.BuiltinFunction -> null
     is BloodReceiver.FunctionValue -> null
@@ -187,8 +194,29 @@ class BloodMemberResolution(
  * parameters listed in [bindable]; anything else is left untouched.
  */
 internal object BloodTypeUnify {
+
+    /** Whether [actual] can be an instance of [pattern]; parts not inferred count as matching. */
+    fun mayMatch(pattern: BloodType, actual: BloodType, bindable: Set<String>): Boolean {
+        fun all(patterns: List<BloodType>, actuals: List<BloodType>): Boolean =
+            patterns.isEmpty() || actuals.isEmpty() ||
+                patterns.size == actuals.size && patterns.indices.all { mayMatch(patterns[it], actuals[it], bindable) }
+        if (actual == BloodType.Unknown || actual is BloodType.TypeParam) return true
+        return when (pattern) {
+            BloodType.Unknown -> true
+            BloodType.Never -> false
+            is BloodType.TypeParam -> pattern.name in bindable
+            is BloodType.Resolved -> actual is BloodType.Resolved && actual.decl === pattern.decl && all(pattern.args, actual.args)
+            is BloodType.Builtin -> actual is BloodType.Builtin && actual.name == pattern.name && all(pattern.args, actual.args)
+            is BloodType.Tuple -> actual is BloodType.Tuple && all(pattern.elements, actual.elements)
+            is BloodType.Slice -> actual is BloodType.Slice && mayMatch(pattern.element, actual.element, bindable)
+            is BloodType.Array -> actual is BloodType.Array && mayMatch(pattern.element, actual.element, bindable)
+            is BloodType.Function ->
+                actual is BloodType.Function && all(pattern.params, actual.params) && mayMatch(pattern.ret, actual.ret, bindable)
+        }
+    }
+
     fun unify(pattern: BloodType, actual: BloodType, env: MutableMap<String, BloodType>, bindable: Set<String>) {
-        if (actual == BloodType.Unknown) return
+        if (actual == BloodType.Unknown || actual == BloodType.Never) return
         when (pattern) {
             is BloodType.TypeParam -> {
                 if (pattern.name !in bindable) return
@@ -229,7 +257,7 @@ internal object BloodTypeUnify {
                 unifyLists(pattern.params, other.params, env, bindable)
                 unify(pattern.ret, other.ret, env, bindable)
             }
-            BloodType.Unknown -> {}
+            BloodType.Unknown, BloodType.Never -> {}
         }
     }
 

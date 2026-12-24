@@ -953,7 +953,7 @@ class BloodParserConformanceTest : BloodLightTestCase() {
                 let u8 = 2
                 let x = 3
                 let first = f<buf<u8>>(x)
-                let second = a < b > (c)
+                let second = a < b >= (c)
                 a
             }
         """.trimIndent()
@@ -985,10 +985,10 @@ class BloodParserConformanceTest : BloodLightTestCase() {
         val xTarget = assertResolvesTo(xRef.textRange.startOffset, T.BINDER, "x")
         assertEquals(file.text.indexOf("let x") + "let ".length, xTarget.textOffset)
 
-        // a < b > (c) stays a comparison chain, not a generic call.
+        // a < b >= (c) stays a comparison chain, not a generic call.
         val lets = elementsOfType(T.LET_DECL, file)
         val secondValue = letValue(lets.first { it.text.trimStart().startsWith("let second") })
-        assertBinary(secondValue, ">", "a < b", "(c)")
+        assertBinary(secondValue, ">=", "a < b", "(c)")
         assertBinary(leftOperand(secondValue), "<", "a", "b")
         val compareParen = rightOperand(secondValue)
         assertNodeType(compareParen, T.PAREN_EXPR)

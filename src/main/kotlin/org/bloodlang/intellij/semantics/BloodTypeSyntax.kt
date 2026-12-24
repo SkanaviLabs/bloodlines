@@ -1,7 +1,6 @@
 package org.bloodlang.intellij.semantics
 
 import com.intellij.psi.PsiElement
-import com.intellij.psi.tree.IElementType
 import org.bloodlang.intellij.BloodTypes as T
 import org.bloodlang.intellij.psi.BloodFile
 import org.bloodlang.intellij.resolve.BloodFileModel
@@ -36,19 +35,6 @@ private fun builtinType(name: String, args: List<BloodType>): BloodType? =
 
 /** Parses Blood type expressions out of PSI item ranges into [BloodType]s. */
 internal object BloodTypeSyntax {
-
-    fun parseTypeRegion(
-        container: PsiElement,
-        start: Int,
-        endExclusive: Int,
-        ctx: BloodTypeContext,
-        offset: Int,
-        env: Map<String, BloodType> = emptyMap(),
-        ownerType: BloodType? = null,
-    ): BloodType? {
-        val items = BloodPsiNav.significantChildren(container)
-        return parseTypeItems(items, start, endExclusive, ctx, offset, env, ownerType)
-    }
 
     fun parseTypeItems(
         items: List<PsiElement>,
@@ -259,26 +245,19 @@ private class TypeTokenParser(
                 advance()
                 continue
             }
-            val before = pos
-            val type = parseType()
-            if (type != null) out.add(type)
-            if (pos == before) {
-                // Could not parse a type (for example a const generic argument);
-                // skip one token to guarantee progress.
-                advance()
-            }
-            if (kind() == "comma") {
-                advance()
-                continue
-            }
-            if (kind() == closeKind) {
-                advance()
-                return
-            }
-            if (pos == before + 1 && type == null) {
-                // Skip trailing tokens conservatively until the close delimiter.
-            }
+            out.add(parseListItem())
         }
+    }
+
+    /**
+     * One entry of a type list. An entry that is no known type (an unresolved name, a const
+     * generic argument) still counts, so the entries after it keep their positions.
+     */
+    private fun parseListItem(): BloodType {
+        val before = pos
+        val type = parseType()
+        if (pos == before) advance()
+        return type ?: BloodType.Unknown
     }
 
     private fun parseNamedPath(): BloodType? {
@@ -303,47 +282,19 @@ private class TypeTokenParser(
                     advance()
                     continue
                 }
-                val before = pos
-                val arg = parseType()
-                if (arg != null) args.add(arg)
-                if (pos == before) {
-                    advance()
-                }
+                args.add(parseListItem())
             }
         }
         return resolveNamed(segments, args)
     }
 
     private fun resolveNamed(segments: List<String>, args: List<BloodType>): BloodType? {
-        if (segments.isEmpty()) return null
-        if (segments.size == 1) {
-            val name = segments[0]
-            env[name]?.let { return it }
-            val decl = BloodLookup.resolveTypePath(segments, offset, ctx.file, ctx.model, ctx.snapshot)
-            if (decl != null && decl.kind in T.TYPE_LIKE_KINDS) {
-                return BloodType.Resolved(decl.element, args)
-            }
-            builtinType(name, args)?.let { return it }
-            return null
+        if (segments.size == 1) env[segments[0]]?.let { return it }
+        val decl = BloodLookup.resolvePath(segments, offset, ctx.file, ctx.model, ctx.snapshot)
+        if (decl != null) {
+            return if (decl.kind in T.TYPE_LIKE_KINDS) BloodType.Resolved(decl.element, args) else null
         }
-        val decl = BloodLookup.resolveTypePath(segments, offset, ctx.file, ctx.model, ctx.snapshot)
-        if (decl != null && decl.kind in T.TYPE_LIKE_KINDS) {
-            return BloodType.Resolved(decl.element, args)
-        }
-        if (segments.first() == "std") {
-            return BloodType.Builtin(segments.last(), args)
-        }
-        val namespace = ctx.model.namespaceAt(offset)
-        if (namespace.isNotEmpty()) {
-            val relative = BloodLookup.resolveTypePath(
-                listOf(namespace) + segments, offset, ctx.file, ctx.model, ctx.snapshot,
-            )
-            if (relative != null && relative.kind in T.TYPE_LIKE_KINDS) {
-                return BloodType.Resolved(relative.element, args)
-            }
-        }
-        val last = segments.last()
-        builtinType(last, args)?.let { return it }
-        return null
+        if (segments.size > 1 && segments.first() == "std") return BloodType.Builtin(segments.last(), args)
+        return if (segments.size == 1) builtinType(segments[0], args) else null
     }
 }

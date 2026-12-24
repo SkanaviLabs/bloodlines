@@ -88,8 +88,8 @@ class BloodContextualKeywordAstTest : BloodLightTestCase() {
             type Percent = u64 where self <= 100
             impl Priced for Token { fn price(x: Token) -> u64 { x.n } }
             prop "property" { assert true }
-            pub fn checked(n: u64) -> u64 needs { Greeter } fails { TooBig } from { n } where n > 0 { n }
-            extern service Stats { fn hits() -> u64; }
+            pub fn checked(n: u64) -> u64 from { n } needs { Greeter } fails { TooBig } { n }
+            extern service Stats { fn hits() -> u64 = "hits"; }
         """.trimIndent()
         val file = configure(code)
         assertNoErrors(file)
@@ -127,8 +127,8 @@ class BloodContextualKeywordAstTest : BloodLightTestCase() {
                 provide { Greeter } { x }
                 scope(max_concurrency = 1) { x }
                 fork { x }
-                all { x }
-                race { x }
+                all { x, x }
+                race { x, x }
                 race_ok { x }
                 with_timeout(10) { x }
                 quote { ${'$'}x }
@@ -163,7 +163,7 @@ class BloodContextualKeywordAstTest : BloodLightTestCase() {
             struct Box<T> { value: T }
             fn f(
                 x: Option<u64>, cond: bool,
-                s: dyn Shape, a: buf<u8>, b: simd<u8x32>, c: String, d: Substring,
+                s: dyn Shape, a: buf<u8>, b: simd<u8, 32>, c: String, d: Substring,
             ) -> u64 {
                 for i in a.len()..b.len() { }
                 let ok = x is .Some(v)
@@ -172,7 +172,7 @@ class BloodContextualKeywordAstTest : BloodLightTestCase() {
             }
         """.trimIndent()
         val file = configure(code)
-        assertNoErrors(file)
+        assertErrors(file, "`String` is not a type", "`Substring` is not a type")
 
         val wrapped = contextualTexts(file)
         for (word in listOf("is", "in", "catch", "dyn", "buf", "simd", "String", "Substring")) {
@@ -206,7 +206,8 @@ class BloodContextualKeywordAstTest : BloodLightTestCase() {
         )
         val declarations = words.mapIndexed { index, word -> "let $word = ${index + 1}" }.joinToString("\n")
         val sum = words.joinToString(" + ")
-        val code = "fn f() -> u64 {\n$declarations\n$sum\n}"
+        // A line-leading `is` would go on with the `let` before it.
+        val code = "fn f() -> u64 {\n$declarations;\n$sum\n}"
         val file = configure(code)
         assertNoErrors(file)
 
@@ -250,7 +251,7 @@ class BloodContextualKeywordAstTest : BloodLightTestCase() {
                 let is = 2
                 let catch = 3
                 let local = Options { type: type, is: is, catch: catch, in: 4, defer: 5, assert: 6 }
-                let named = accept(type: 7, defer: 8, is = 9)
+                let named = accept(type: 7, defer: 8, is: 9)
                 let member = o.type + o.catch + o.in + o.as + o.default + o.from + o.defer + o.assert
                 member
             }
@@ -332,7 +333,7 @@ class BloodContextualKeywordAstTest : BloodLightTestCase() {
 
     fun testExpressionHeadWordsAsLetBindersAndResolvedReferences() {
         val words = listOf(
-            "assert", "fail", "try", "provide", "scope", "fork", "all", "race",
+            "assert", "fail", "scope", "fork", "all", "race",
             "race_ok", "with_timeout", "quote", "defer", "errdefer",
         )
         val declarations = words.mapIndexed { index, word -> "let $word = ${index + 1}" }.joinToString("\n")

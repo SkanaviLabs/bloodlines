@@ -220,12 +220,13 @@ class BloodInterpolationParserTest : BloodLightTestCase() {
         assertNoErrors(file)
 
         assertEquals(6, nodesInFile(file, T.STRING_LITERAL).size)
-        assertEquals(6, nodesInFile(file, T.STRING_HOLE).size)
+        // A `$` in the title of a test or property is plain text.
+        assertEquals(4, nodesInFile(file, T.STRING_HOLE).size)
         assertEquals(2, nodesInFile(file, T.TEST_DECL).size)
 
         val holeRefs = referencesInsideHoles(file)
         assertEquals(
-            listOf("derived", "NAME", "NAME", "NAME", "NAME", "arg"),
+            listOf("derived", "NAME", "NAME", "arg"),
             holeRefs.map { it.text },
         )
         val named = namedElements(file).mapNotNull { it.name }.toSet()
@@ -235,7 +236,7 @@ class BloodInterpolationParserTest : BloodLightTestCase() {
     fun testSemicolonLessAndBlockStringSlotsInTypeAndAttributeContexts() {
         val code = """
             struct Holder<T> { value: T }
-            fn f(x: Holder<["${'$'}{NAME}"], u64> = { value: "${'$'}{defaultName}" }) -> str {
+            fn f(x: Holder<u64> = Holder { value: "${'$'}{defaultName}" }) -> str {
                 "${'$'}{x.value}"
             }
             @derive("${'$'}{derived}")
@@ -245,10 +246,10 @@ class BloodInterpolationParserTest : BloodLightTestCase() {
         assertNoErrors(file)
 
         val holeRefs = referencesInsideHoles(file)
-        assertEquals(listOf("NAME", "defaultName", "x", "value", "derived"), holeRefs.map { it.text })
-        // The string inside the type argument and the struct-literal default are parsed structurally.
-        assertEquals(4, nodesInFile(file, T.STRING_LITERAL).size)
-        assertEquals(4, nodesInFile(file, T.STRING_HOLE).size)
+        assertEquals(listOf("defaultName", "x", "value", "derived"), holeRefs.map { it.text })
+        // The string inside the struct-literal default is parsed structurally.
+        assertEquals(3, nodesInFile(file, T.STRING_LITERAL).size)
+        assertEquals(3, nodesInFile(file, T.STRING_HOLE).size)
         assertTrue(references(file).none { it.text == "name" })
     }
 
@@ -278,7 +279,7 @@ class BloodInterpolationParserTest : BloodLightTestCase() {
             }
         """.trimIndent()
         val file = configure(code)
-        assertNoErrors(file)
+        assertErrors(file, "expected one expression in interpolation hole")
 
         assertTrue(
             "A `=>` inside an interpolation hole must not classify the surrounding brace as a closure",
@@ -299,7 +300,7 @@ class BloodInterpolationParserTest : BloodLightTestCase() {
             }
         """.trimIndent()
         val file = configure(code)
-        assertNoErrors(file)
+        assertErrors(file, "expected one expression in interpolation hole")
         assertTrue(nodesInFile(file, T.CLOSURE).isEmpty())
         assertEquals(1, nodesInFile(file, T.IF_EXPR).size)
         val bodyBrace = code.indexOf("{ \"\${a => b}\" }")
@@ -314,7 +315,7 @@ class BloodInterpolationParserTest : BloodLightTestCase() {
             }
         """.trimIndent()
         val file = configure(code)
-        assertNoErrors(file)
+        assertErrors(file, "expected one expression in interpolation hole")
         assertTrue(nodesInFile(file, T.CLOSURE).isEmpty())
         val literal = nodesInFile(file, T.STRUCT_LITERAL)
         assertEquals(1, literal.size)
@@ -328,16 +329,16 @@ class BloodInterpolationParserTest : BloodLightTestCase() {
             fn f(cond: bool) -> str {
                 if "${'$'}{ { a > b } }".len() > 0 { "yes" } else { "no" }
             }
-            fn g(x: Vec<["${'$'}{NAME > OTHER}"]>) -> u64 { 0 }
+            fn g(x: str = "${'$'}{NAME > OTHER}") -> u64 { 0 }
             fn h() -> u64 {
-                let z = foo<u8, ["${'$'}{a > b}"]>(1)
+                let z = foo<u8, u8>("${'$'}{a > b}")
                 z
             }
         """.trimIndent()
         val file = configure(code)
         assertNoErrors(file)
         assertEquals(1, nodesInFile(file, T.IF_EXPR).size)
-        // Three interpolation holes across the header string, bracket type argument and generic call.
+        // Three interpolation holes across the header string, the default value and the generic call.
         assertEquals(3, nodesInFile(file, T.STRING_HOLE).size)
         val holeRefs = referencesInsideHoles(file)
         assertEquals(listOf("a", "b", "NAME", "OTHER", "a", "b"), holeRefs.map { it.text })

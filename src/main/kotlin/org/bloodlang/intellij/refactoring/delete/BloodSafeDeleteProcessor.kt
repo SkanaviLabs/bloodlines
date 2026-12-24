@@ -8,35 +8,28 @@ import com.intellij.openapi.util.TextRange
 import com.intellij.psi.PsiDirectory
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
-import com.intellij.psi.PsiManager
-import com.intellij.psi.PsiNamedElement
 import com.intellij.psi.PsiNameIdentifierOwner
-import com.intellij.psi.search.FileTypeIndex
-import com.intellij.psi.search.GlobalSearchScope
-import com.intellij.psi.search.LocalSearchScope
-import com.intellij.psi.search.SearchScope
 import com.intellij.psi.search.searches.ReferencesSearch
 import com.intellij.psi.tree.IElementType
 import com.intellij.psi.util.PsiTreeUtil
-import org.bloodlang.intellij.BloodFileType
 import org.bloodlang.intellij.BloodTypes as T
 import org.bloodlang.intellij.psi.BloodFile
+import org.bloodlang.intellij.psi.BloodNamedElementImpl
+import org.bloodlang.intellij.refactoring.extract.BloodExpressions
 import org.bloodlang.intellij.refactoring.extract.BloodRefactorText
 import org.bloodlang.intellij.refactoring.extract.BloodTextEdit
 
 /** A Blood declaration that can be offered for Safe Delete. */
 class BloodDeleteTarget(
-    /** The declaration node (or the other agent's named element wrapper) that owns the name. */
-    val element: PsiElement,
-    /** Structural declaration node whose text region is deleted. */
-    val declarationNode: PsiElement,
+    val element: BloodNamedElementImpl,
+    /** Spelling in the source, with `r#` for raw identifiers. */
     val name: String,
-    val semanticName: String,
     val nameElement: PsiElement,
-    val kind: IElementType?,
-    val namedElement: PsiNamedElement?,
-    val isCompanion: Boolean,
-)
+) {
+    val semanticName: String get() = T.semanticName(name)
+    val kind: IElementType get() = element.kind
+    val isCompanion: Boolean get() = element.isCompanion
+}
 
 /** One usage (a resolved reference or a possible unresolved member/label occurrence). */
 data class BloodSafeDeleteUsage(
@@ -63,6 +56,8 @@ class BloodSafeDeleteAnalysis(
     val plan: List<BloodTextEdit>?,
     val usages: List<BloodSafeDeleteUsage>,
     val conflicts: List<String>,
+    /** Text of the declaring file that [plan] was computed for. */
+    internal val source: String = "",
 ) {
     val isSafe: Boolean get() = supported && plan != null && usages.isEmpty() && conflicts.isEmpty()
 
@@ -115,9 +110,9 @@ class BloodSafeDeleteProcessor(private val project: Project) {
     // ------------------------------------------------------------------
 
     fun analyze(element: PsiElement): BloodSafeDeleteAnalysis {
-        return ReadAction.compute<BloodSafeDeleteAnalysis, RuntimeException> {
+        return ReadAction.computeBlocking<BloodSafeDeleteAnalysis, RuntimeException> {
             val target = targetFor(element)
-                ?: return@compute BloodSafeDeleteAnalysis(
+                ?: return@computeBlocking BloodSafeDeleteAnalysis(
                     target = null,
                     supported = false,
                     plan = null,
@@ -129,7 +124,7 @@ class BloodSafeDeleteProcessor(private val project: Project) {
     }
 
     fun analyzeTarget(target: BloodDeleteTarget): BloodSafeDeleteAnalysis {
-        return ReadAction.compute<BloodSafeDeleteAnalysis, RuntimeException> {
+        return ReadAction.computeBlocking<BloodSafeDeleteAnalysis, RuntimeException> {
             analyzeTargetInternal(target)
         }
     }
@@ -137,7 +132,7 @@ class BloodSafeDeleteProcessor(private val project: Project) {
     fun canDelete(element: PsiElement): Boolean = analyze(element).isSafe
 
     fun delete(element: PsiElement): BloodSafeDeleteOutcome {
-        val target = ReadAction.compute<BloodDeleteTarget?, RuntimeException> { targetFor(element) }
+        val target = ReadAction.computeBlocking<BloodDeleteTarget?, RuntimeException> { targetFor(element) }
             ?: return BloodSafeDeleteOutcome.Refused(
                 BloodSafeDeleteAnalysis(
                     target = null,
@@ -151,6 +146,7 @@ class BloodSafeDeleteProcessor(private val project: Project) {
     }
 
     fun deleteTarget(target: BloodDeleteTarget): BloodSafeDeleteOutcome {
+        target.element.containingFile?.let { BloodRefactorText.commit(it) }
         val analysis = analyzeTarget(target)
         if (!analysis.isSafe) return BloodSafeDeleteOutcome.Refused(analysis)
         val plan = analysis.plan ?: return BloodSafeDeleteOutcome.Refused(analysis)
@@ -161,20 +157,9 @@ class BloodSafeDeleteProcessor(private val project: Project) {
                     listOf("The declaration is not in a Blood file."),
                 )
             )
-        val applied = BloodRefactorText.applyEdits(project, "Safe Delete", file, plan)
-        return if (applied) {
-            BloodSafeDeleteOutcome.Deleted(target.name, plan)
-        } else {
-            BloodSafeDeleteOutcome.Refused(
-                BloodSafeDeleteAnalysis(
-                    target = target,
-                    supported = false,
-                    plan = plan,
-                    usages = analysis.usages,
-                    conflicts = listOf("Could not edit ${file.name}: the document is not editable."),
-                )
-            )
-        }
+        val problem = BloodRefactorText.applyEdits(project, "Safe Delete", file, analysis.source, plan)
+            ?: return BloodSafeDeleteOutcome.Deleted(target.name, plan)
+        return BloodSafeDeleteOutcome.Refused(BloodSafeDeleteAnalysis(target, false, plan, analysis.usages, listOf(problem)))
     }
 
     // ------------------------------------------------------------------
@@ -182,96 +167,65 @@ class BloodSafeDeleteProcessor(private val project: Project) {
     // ------------------------------------------------------------------
 
     private fun analyzeTargetInternal(target: BloodDeleteTarget): BloodSafeDeleteAnalysis {
-        if (!isDeletableTarget(target)) {
+        if (!target.element.isValid) {
             return BloodSafeDeleteAnalysis(
                 target = target,
                 supported = false,
                 plan = null,
                 usages = emptyList(),
-                conflicts = listOf("Files, directories, packages and project roots cannot be deleted as a Blood declaration."),
+                conflicts = listOf("The declaration no longer exists; try again."),
             )
         }
-        val planResult = BloodDeletePlanBuilder(project, target).build()
+        if (DumbService.isDumb(project)) return withoutIndex(target)
+        return try {
+            analyzeWithIndex(target)
+        } catch (_: IndexNotReadyException) {
+            withoutIndex(target)
+        }
+    }
+
+    private fun withoutIndex(target: BloodDeleteTarget) = BloodSafeDeleteAnalysis(
+        target = target,
+        supported = false,
+        plan = null,
+        usages = emptyList(),
+        conflicts = listOf("Usages of `${target.name}` cannot be searched while the project is being indexed; try again when indexing finishes."),
+    )
+
+    private fun analyzeWithIndex(target: BloodDeleteTarget): BloodSafeDeleteAnalysis {
+        val planResult = BloodDeletePlanBuilder(target).build()
         val usages = LinkedHashMap<String, BloodSafeDeleteUsage>()
 
-        if (target.namedElement != null) {
-            val scope = searchScope(target, target.element.containingFile)
-            val references = try {
-                ReferencesSearch.search(target.namedElement, scope, false).findAll()
-            } catch (e: IndexNotReadyException) {
-                emptyList()
-            } catch (e: RuntimeException) {
-                emptyList()
-            }
-            for (reference in references) {
-                val refElement = reference.element
-                if (!refElement.isValid) continue
-                if (PsiTreeUtil.isAncestor(target.element, refElement, false)) continue
-                if (refElement.containingFile === target.element.containingFile &&
-                    insideAnyEdit(refElement, planResult.edits)
-                ) continue
-                val file = refElement.containingFile ?: continue
-                val base = refElement.textRange
-                val refRange = reference.rangeInElement
-                val absolute = if (refRange.length > 0) refRange.shiftRight(base.startOffset) else base
-                val range = if (base.contains(absolute) && !absolute.isEmpty) absolute else base
-                val key = "${file.virtualFile?.path ?: file.name}:${range.startOffset}:${range.endOffset}"
-                if (usages.containsKey(key)) continue
-                val text = file.text.substring(range.startOffset.coerceAtMost(file.textLength), range.endOffset.coerceAtMost(file.textLength))
-                usages[key] = BloodSafeDeleteUsage(
-                    file = file,
-                    range = range,
-                    element = refElement,
-                    text = text,
-                    line = BloodRefactorText.lineNumber(file.text, range.startOffset),
-                    resolved = true,
-                )
-            }
+        for (reference in ReferencesSearch.search(target.element, target.element.useScope, false).findAll()) {
+            val refElement = reference.element
+            if (PsiTreeUtil.isAncestor(target.element, refElement, false)) continue
+            val absolute = reference.rangeInElement.shiftRight(refElement.textRange.startOffset)
+            if (refElement.containingFile === target.element.containingFile && insideAnyEdit(absolute, planResult.edits)) continue
+            addUsage(usages, refElement, absolute)
         }
 
-        // Member-like declarations may be referenced through unresolved value receivers.
-        if (needsUnresolvedMemberScan(target)) {
-            val resolvedTarget = target.namedElement
-            val scanFiles = LinkedHashSet<BloodFile>()
-            scanFiles.addAll(bloodFilesInProject())
-            (target.element.containingFile as? BloodFile)?.let { scanFiles.add(it) }
-            for (file in scanFiles) {
-                for (leaf in identifierLeaves(file)) {
-                    val semantic = T.semanticName(leaf.text)
-                    if (semantic != target.semanticName) continue
-                    if (PsiTreeUtil.isAncestor(target.element, leaf, false)) continue
-                    if (leaf.containingFile === target.element.containingFile && insideAnyEdit(leaf, planResult.edits)) continue
-                    if (BloodRefactorText.isInsideDeclarationName(leaf, file)) continue
-                    val offset = leaf.textRange.startOffset
-                    val keyPrefix = "${file.virtualFile?.path ?: file.name}:$offset"
-                    if (usages.keys.any { it.startsWith("$keyPrefix:") }) continue
-                    val resolved = resolveAtLeaf(file, leaf)
-                    if (resolved != null) {
-                        if (resolvedTarget != null && equivalent(resolved, resolvedTarget)) continue
-                        // Resolves to a different declaration: not a usage of this target.
-                        continue
-                    }
-                    if (!isPotentialMemberOccurrence(file, leaf, target)) continue
-                    val line = BloodRefactorText.lineNumber(file.text, offset)
-                    val lineStart = BloodRefactorText.lineStart(file.text, offset)
-                    val lineEnd = BloodRefactorText.lineEnd(file.text, offset)
-                    val snippet = file.text.substring(lineStart, lineEnd)
-                    usages[keyPrefix] = BloodSafeDeleteUsage(
-                        file = file,
-                        range = leaf.textRange,
-                        element = leaf,
-                        text = snippet,
-                        line = line,
-                        resolved = false,
-                    )
-                }
-            }
+        for (element in BloodDeleteDependents.of(target)) addUsage(usages, element, nameRange(element))
+
+        for (leaf in BloodDeleteDependents.possibleUsages(target)) {
+            val file = leaf.containingFile
+            val text = file.text
+            val offset = leaf.textRange.startOffset
+            if (file === target.element.containingFile && insideAnyEdit(leaf.textRange, planResult.edits)) continue
+            usages["${file.virtualFile?.path ?: file.name}:$offset"] = BloodSafeDeleteUsage(
+                file = file,
+                range = leaf.textRange,
+                element = leaf,
+                text = text.substring(BloodRefactorText.lineStart(text, offset), BloodRefactorText.lineEnd(text, offset)),
+                line = BloodRefactorText.lineNumber(text, offset),
+                resolved = false,
+            )
         }
 
         val conflicts = ArrayList<String>()
         if (!planResult.supported) {
             conflicts.add(planResult.message ?: "No safe syntactic deletion region could be determined.")
         }
+        BloodDeleteDependents.conflict(target)?.let { conflicts.add(it) }
         val usageList = usages.values.sortedWith(compareBy({ it.file?.name ?: "" }, { it.range.startOffset }))
         for (usage in usageList) {
             if (usage.resolved) {
@@ -293,124 +247,29 @@ class BloodSafeDeleteProcessor(private val project: Project) {
             plan = planResult.edits,
             usages = usageList,
             conflicts = conflicts,
+            source = target.element.containingFile.text,
         )
     }
 
-    private fun isDeletableTarget(target: BloodDeleteTarget): Boolean {
-        val element = target.element
-        if (!element.isValid) return false
-        if (element is PsiFile || element is PsiDirectory) return false
-        val file = element.containingFile ?: return false
-        if (!BloodRefactorText.isBloodFile(file)) return false
-        if (element is PsiFile || element.node?.elementType === T.FILE) return false
-        return target.semanticName.isNotEmpty()
+    private fun addUsage(usages: MutableMap<String, BloodSafeDeleteUsage>, element: PsiElement, range: TextRange) {
+        val file = element.containingFile
+        usages.putIfAbsent(
+            "${file.virtualFile?.path ?: file.name}:${range.startOffset}:${range.endOffset}",
+            BloodSafeDeleteUsage(
+                file = file,
+                range = range,
+                element = element,
+                text = range.substring(file.text),
+                line = BloodRefactorText.lineNumber(file.text, range.startOffset),
+                resolved = true,
+            ),
+        )
     }
 
-    private fun searchScope(target: BloodDeleteTarget, file: PsiFile?): SearchScope {
-        val kind = target.kind
-        val isLocal = kind === T.PARAM || kind === T.TYPE_PARAM || kind === T.BINDER
-        return if (isLocal && file != null) LocalSearchScope(file) else GlobalSearchScope.projectScope(project)
-    }
+    private fun nameRange(element: PsiElement): TextRange =
+        (element as? PsiNameIdentifierOwner)?.nameIdentifier?.textRange ?: element.textRange
 
-    private fun needsUnresolvedMemberScan(target: BloodDeleteTarget): Boolean {
-        val kind = target.kind
-        return kind === T.FIELD_DECL || kind === T.VARIANT_DECL || kind === T.OP_DECL || target.isCompanion
-    }
-
-    private fun bloodFilesInProject(): List<BloodFile> {
-        val psiManager = PsiManager.getInstance(project)
-        val virtualFiles = try {
-            if (DumbService.getInstance(project).isDumb) emptyList() else {
-                FileTypeIndex.getFiles(BloodFileType, GlobalSearchScope.projectScope(project)).toList()
-            }
-        } catch (e: IndexNotReadyException) {
-            emptyList()
-        }
-        val result = ArrayList<BloodFile>()
-        for (vf in virtualFiles) {
-            val psi = psiManager.findFile(vf) as? BloodFile ?: continue
-            result.add(psi)
-        }
-        return result
-    }
-
-    private fun identifierLeaves(file: PsiFile): List<PsiElement> {
-        val result = ArrayList<PsiElement>()
-        fun visit(element: PsiElement) {
-            val child = element.firstChild
-            if (child == null) {
-                if (element.node?.elementType === T.IDENTIFIER) result.add(element)
-                return
-            }
-            var current: PsiElement? = child
-            while (current != null) {
-                visit(current)
-                current = current.nextSibling
-            }
-        }
-        visit(file)
-        return result
-    }
-
-    private fun resolveAtLeaf(file: PsiFile, leaf: PsiElement): PsiElement? {
-        var current: PsiElement? = leaf
-        while (current != null && current !is PsiFile) {
-            if (current.node?.elementType === T.REFERENCE_EXPR) {
-                val ref = current.reference
-                if (ref != null) return try { ref.resolve() } catch (e: RuntimeException) { null }
-                break
-            }
-            current = current.parent
-        }
-        val ref = file.findReferenceAt(leaf.textRange.startOffset)
-        return try { ref?.resolve() } catch (e: RuntimeException) { null }
-    }
-
-    private fun equivalent(a: PsiElement, b: PsiElement): Boolean {
-        if (a === b) return true
-        return try {
-            PsiManager.getInstance(project).areElementsEquivalent(a, b)
-        } catch (e: RuntimeException) {
-            a.textRange == b.textRange && a.containingFile === b.containingFile
-        }
-    }
-
-    private fun isPotentialMemberOccurrence(file: PsiFile, leaf: PsiElement, target: BloodDeleteTarget): Boolean {
-        val prev = BloodRefactorText.prevSignificantLeaf(leaf)
-        val prevType = prev?.node?.elementType
-        if (prevType === T.DOT) return true
-        // Struct/enum field labels and shorthand fields (`Line { qty: 1 }`, `Line { qty }`).
-        if (target.kind === T.FIELD_DECL) {
-            val next = BloodRefactorText.nextSignificantLeaf(leaf)
-            val nextType = next?.node?.elementType
-            if (isInsideStructLiteral(leaf)) {
-                if (nextType === T.COLON) return true
-                if (nextType === T.COMMA || nextType === T.RBRACE) return true
-            }
-        }
-        return false
-    }
-
-    private fun isInsideStructLiteral(leaf: PsiElement): Boolean {
-        var current: PsiElement? = leaf.parent
-        while (current != null && current !is PsiFile) {
-            val type = current.node?.elementType
-            if (type === T.STRUCT_LITERAL) return true
-            if (type === T.BLOCK || type === T.FIELD_LIST || type === T.VARIANT_LIST) return false
-            current = current.parent
-        }
-        return false
-    }
-
-    private fun insideAnyEdit(element: PsiElement, edits: List<BloodTextEdit>): Boolean {
-        if (edits.isEmpty()) return false
-        val range = element.textRange
-        return edits.any { edit ->
-            edit.range.endOffset > edit.range.startOffset &&
-                edit.range.startOffset <= range.startOffset &&
-                edit.range.endOffset >= range.startOffset
-        }
-    }
+    private fun insideAnyEdit(range: TextRange, edits: List<BloodTextEdit>): Boolean = edits.any { it.range.contains(range) }
 
     // ------------------------------------------------------------------
     // Target resolution
@@ -427,8 +286,6 @@ class BloodSafeDeleteProcessor(private val project: Project) {
             add(T.BINDER)
         }
 
-        private val LOCAL_BINDING_KINDS: Set<IElementType> = setOf(T.PARAM, T.TYPE_PARAM, T.BINDER)
-
         /**
          * Resolves the deletable declaration under [offset] in [file]. Caret on a
          * declaration name selects that declaration; caret on a reference selects
@@ -443,25 +300,13 @@ class BloodSafeDeleteProcessor(private val project: Project) {
             // A caret on a usage resolves to the declaration it references.
             val enclosingReference = enclosingReferenceExpr(leaf)
             if (enclosingReference != null) {
-                val resolved = try { enclosingReference.reference?.resolve() } catch (e: RuntimeException) { null }
+                val resolved = enclosingReference.reference?.resolve()
                 if (resolved != null) {
                     targetFor(resolved)?.let { return it }
                 }
             }
-            var current: PsiElement? = leaf
-            while (current != null && current !is PsiFile) {
-                val kind = current.node?.elementType
-                if (kind != null && (kind in TARGET_KINDS || current is PsiNamedElement)) {
-                    val target = targetFor(current)
-                    if (target != null) {
-                        val nameRange = target.nameElement.textRange
-                        val inName = kind in LOCAL_BINDING_KINDS && nameRange.contains(leaf.textRange)
-                        if (inName || nameRange.contains(leaf.textRange)) return target
-                    }
-                }
-                current = current.parent
-            }
-            return null
+            // Otherwise the caret has to be on the declared name itself.
+            return targetFor(leaf)?.takeIf { it.nameElement === leaf }
         }
 
         private fun enclosingReferenceExpr(leaf: PsiElement): PsiElement? {
@@ -475,142 +320,20 @@ class BloodSafeDeleteProcessor(private val project: Project) {
         }
 
         /**
-         * Returns a deletable target for [element] (a declaration node, a named
-         * element wrapper, or a reference that resolves to a declaration).
+         * Returns a deletable target for [element]: a declaration, a part of its
+         * header such as the name, or a reference that resolves to it.
          */
         fun targetFor(element: PsiElement): BloodDeleteTarget? {
-            if (!element.isValid) return null
-            if (element is PsiFile || element is PsiDirectory) return null
-            val file = element.containingFile ?: return null
-            if (!BloodRefactorText.isBloodFile(file)) return null
-            if (element.node?.elementType === T.FILE) return null
-
-            // A reference expression resolves to its declaration.
+            if (!element.isValid || element is PsiDirectory || !BloodRefactorText.isBloodFile(element.containingFile)) return null
             if (element.node?.elementType === T.REFERENCE_EXPR) {
-                val resolved = try { element.reference?.resolve() } catch (e: RuntimeException) { null }
-                if (resolved != null && resolved !== element) return targetFor(resolved)
-                return null
+                return element.reference?.resolve()?.takeIf { it !== element }?.let { targetFor(it) }
             }
-
-            // Find the structural declaration node. Generic named elements added by
-            // another agent may be wrappers around (or nested in) the structural node.
-            var node: PsiElement = element
-            var structural: PsiElement? = null
-            var current: PsiElement? = element
-            while (current != null && current !is PsiFile) {
-                val kind = current.node?.elementType
-                if (kind != null && kind in TARGET_KINDS) {
-                    structural = current
-                    break
-                }
-                if (kind === T.LET_DECL || kind === T.BLOCK) {
-                    // Never climb out of a block or a `let` pattern to an enclosing
-                    // declaration: an unknown local named element must not resolve to
-                    // the surrounding function.
-                    break
-                }
-                current = current.parent
-            }
-            if (structural == null) {
-                // Generic PsiNamedElement that is not wrapped in a known structural node.
-                if (element is PsiNamedElement) {
-                    val nameId = (element as? PsiNameIdentifierOwner)?.nameIdentifier
-                    if (nameId == null) return null
-                    val name = element.name ?: nameId.text
-                    return BloodDeleteTarget(
-                        element = element,
-                        declarationNode = element,
-                        name = name,
-                        semanticName = T.semanticName(name),
-                        nameElement = BloodRefactorText.firstCodeLeaf(nameId) ?: nameId,
-                        kind = element.node?.elementType,
-                        namedElement = element,
-                        isCompanion = false,
-                    )
-                }
-                return null
-            }
-            node = structural
-            val kind = node.node?.elementType
-            // Reject a structural node when the original element is a child that is not its name.
-            val owner = node as? PsiNameIdentifierOwner
-            val nameElement: PsiElement?
-            val name: String?
-            if (owner != null) {
-                val id = owner.nameIdentifier
-                nameElement = id?.let { BloodRefactorText.firstCodeLeaf(it) ?: it } ?: nameElementLeaf(node)
-                name = owner.name ?: nameElement?.text
-            } else {
-                nameElement = nameElementLeaf(node)
-                name = nameElement?.text
-            }
-            if (name == null || nameElement == null) return null
-            // A generic named element nested in a let/field/param/... but not the declaration name
-            // (for example a pattern binder read) is not a target.
-            if (element !== node && element !== nameElement) {
-                val wrapperName = (element as? PsiNamedElement)?.name
-                val wrapperId = (element as? PsiNameIdentifierOwner)?.nameIdentifier
-                if (wrapperName != null && wrapperId != null) {
-                    // Use the wrapper as the named element but keep the structural node for deletion.
-                    val wrapperIsSame = T.semanticName(wrapperName) == T.semanticName(name)
-                    if (!wrapperIsSame) return null
-                    val wrapperNamed = element as? PsiNamedElement
-                    return BloodDeleteTarget(
-                        element = element,
-                        declarationNode = node,
-                        name = wrapperName,
-                        semanticName = T.semanticName(wrapperName),
-                        nameElement = BloodRefactorText.firstCodeLeaf(wrapperId) ?: wrapperId,
-                        kind = kind,
-                        namedElement = wrapperNamed,
-                        isCompanion = isCompanionNode(node),
-                    )
-                }
-            }
-            val named = (element as? PsiNamedElement) ?: (node as? PsiNamedElement)
-            return BloodDeleteTarget(
-                element = element,
-                declarationNode = node,
-                name = name,
-                semanticName = T.semanticName(name),
-                nameElement = nameElement,
-                kind = kind,
-                namedElement = named,
-                isCompanion = isCompanionNode(node),
-            )
-        }
-
-        private fun nameElementLeaf(node: PsiElement): PsiElement? {
-            val nameNode = node.node?.findChildByType(T.NAME)
-            if (nameNode != null) {
-                return BloodRefactorText.firstCodeLeaf(nameNode.psi) ?: nameNode.psi
-            }
-            // Structural declarations such as op/param fall back to the first direct identifier.
-            var child = node.node?.firstChildNode
-            while (child != null) {
-                if (child.elementType === T.IDENTIFIER) return child.psi
-                if (child.firstChildNode == null && child.elementType !== T.WHITE_SPACE) {
-                    // keep looking through modifiers (contextual keywords are composites)
-                }
-                child = child.treeNext
-            }
-            return null
-        }
-
-        private fun isCompanionNode(node: PsiElement): Boolean {
-            val kind = node.node?.elementType ?: return false
-            if (kind !in T.TOP_LEVEL_NAMED_TYPES) return false
-            if (kind !== T.FN_DECL && kind !== T.STRUCT_DECL && kind !== T.ENUM_DECL &&
-                kind !== T.CONST_DECL && kind !== T.TYPE_ALIAS_DECL && kind !== T.TRAIT_DECL &&
-                kind !== T.SERVICE_DECL && kind !== T.LAYER_DECL && kind !== T.BUNDLE_DECL
-            ) return false
-            val nameNode = node.node?.findChildByType(T.NAME) ?: return false
-            var child = node.node?.firstChildNode
-            while (child != null && child !== nameNode) {
-                if (child.elementType === T.REFERENCE_EXPR) return true
-                child = child.treeNext
-            }
-            return false
+            // A local in a block or `let` pattern never stands for the surrounding function.
+            val declaration = generateSequence(element) { it.parent }
+                .takeWhile { it !is PsiFile && it.node.elementType !== T.BLOCK && it.node.elementType !== T.LET_DECL }
+                .firstOrNull { it.node.elementType in TARGET_KINDS } as? BloodNamedElementImpl ?: return null
+            val nameElement = declaration.nameIdentifier ?: return null
+            return BloodDeleteTarget(declaration, nameElement.text, nameElement)
         }
     }
 }
@@ -621,7 +344,6 @@ class BloodSafeDeleteProcessor(private val project: Project) {
  * declaration's own line).
  */
 internal class BloodDeletePlanBuilder(
-    private val project: Project,
     private val target: BloodDeleteTarget,
 ) {
     class Result(
@@ -630,10 +352,10 @@ internal class BloodDeletePlanBuilder(
         val message: String?,
     )
 
-    private val file: PsiFile? get() = target.declarationNode.containingFile
+    private val file: PsiFile? get() = target.element.containingFile
 
     fun build(): Result {
-        val node = target.declarationNode
+        val node = target.element
         val file = file ?: return Result(false, emptyList(), "The declaration is not in a Blood file.")
         if (!BloodRefactorText.isBloodFile(file)) return Result(false, emptyList(), "The declaration is not in a Blood file.")
         val kind = node.node?.elementType
@@ -791,38 +513,15 @@ internal class BloodDeletePlanBuilder(
         // Include bounds/defaults that follow the name inside the type parameter list.
         var angleDepth = 0
         var leaf: PsiElement? = BloodRefactorText.nextSignificantLeaf(lastLeafOf(node) ?: node)
-        var lastIncluded: PsiElement? = null
-        var shrBoundaryEnd: Int? = null
         while (leaf != null && leaf.textRange.startOffset < parent.textRange.endOffset) {
-            val type = leaf.node?.elementType
-            when (type) {
+            when (leaf.node?.elementType) {
                 T.COMMA -> if (angleDepth == 0) break
-                T.GT -> {
-                    if (angleDepth == 0) break
-                    angleDepth--
-                }
                 T.LT -> angleDepth++
-                T.SHR -> {
-                    when {
-                        angleDepth >= 2 -> angleDepth -= 2 // closes two nested generic arguments
-                        angleDepth == 1 -> {
-                            // `>>` closes the bound's generic argument list and then the
-                            // enclosing type-parameter list: include only the first `>`.
-                            shrBoundaryEnd = leaf.textRange.startOffset + 1
-                            break
-                        }
-                        else -> break // closes the enclosing type-parameter list
-                    }
-                }
+                T.GT -> if (angleDepth == 0) break else angleDepth--
                 else -> {}
             }
-            lastIncluded = leaf
+            end = leaf.textRange.endOffset
             leaf = BloodRefactorText.nextSignificantLeaf(leaf)
-        }
-        if (shrBoundaryEnd != null) {
-            end = shrBoundaryEnd
-        } else if (lastIncluded != null) {
-            end = lastIncluded.textRange.endOffset
         }
 
         // If this is the only type parameter, remove the whole `<...>` list (empty `<>` is not valid Blood).
@@ -896,7 +595,7 @@ internal class BloodDeletePlanBuilder(
             nextLeaf.node?.elementType === T.COMMA
         var commaOnLine: PsiElement? = null
         if (nextComma && allowComma) {
-            val comma = nextLeaf!!
+            val comma = nextLeaf
             if (comma.textRange.startOffset <= lineEnd) commaOnLine = comma
         }
         val suffixAfterEnd = source.substring(end.coerceAtMost(lineEnd), lineEnd)
@@ -947,11 +646,6 @@ internal class BloodDeletePlanBuilder(
         ) leaf else null
     }
 
-    private fun firstLeafOf(offset: Int, node: PsiElement): PsiElement? {
-        val file = node.containingFile ?: return null
-        return file.findElementAt(offset)
-    }
-
     private fun lastLeafOf(node: PsiElement): PsiElement? {
         val end = node.textRange.endOffset
         val file = node.containingFile ?: return null
@@ -965,6 +659,16 @@ internal class BloodDeletePlanBuilder(
     private fun binderPlan(file: PsiFile, node: PsiElement): Result {
         val parent = node.parent
         if (parent != null && parent.node?.elementType === T.LET_DECL && isSimpleLetBinder(parent, node)) {
+            val expressions = BloodExpressions(file as BloodFile)
+            val initializer = BloodExpressions.children(parent).lastOrNull { BloodExpressions.isExpression(it) }
+            if (initializer != null && expressions.mayHaveSideEffects(initializer)) {
+                return Result(
+                    false,
+                    emptyList(),
+                    "`${target.name}` is unused, but its initializer `${initializer.text.take(60)}` may have side effects that " +
+                        "deleting the statement would drop; replace the binding with `let _ = ..` if the value is not needed.",
+                )
+            }
             val source = file.text
             val letStart = parent.textRange.startOffset
             val letEnd = parent.textRange.endOffset

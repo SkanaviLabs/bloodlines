@@ -325,8 +325,6 @@ class BloodLexer : LexerBase() {
     // Comments / identifiers / numbers / operators
     // ---------------------------------------------------------------------
 
-    private fun locateIdentifierStart(pos: Int): Int = locateIdentifierEnd(pos)
-
     private fun locateIdentifierEnd(pos: Int): Int {
         var i = pos + 1
         while (i < endOffset && isIdentPart(charAt(i))) i++
@@ -334,7 +332,7 @@ class BloodLexer : LexerBase() {
     }
 
     private fun locateIdentifier(pos: Int) {
-        val end = locateIdentifierStart(pos)
+        val end = locateIdentifierEnd(pos)
         val text = buffer.subSequence(pos, end).toString()
         setToken(if (text in T.HARD_KEYWORDS) T.KEYWORD else T.IDENTIFIER, end, state)
     }
@@ -627,11 +625,8 @@ class BloodLexer : LexerBase() {
         }
         if (b == 'u' && pos + 2 < endOffset && charAt(pos + 2) == '{') {
             var j = pos + 3
-            var digits = 0
-            while (digits < 8 && j < endOffset && isHexDigit(charAt(j))) {
-                j++
-                digits++
-            }
+            if (charAt(j) == '+') j++
+            while (j < endOffset && isHexDigit(charAt(j))) j++
             if (j < endOffset && charAt(j) == '}') j++
             return j
         }
@@ -782,7 +777,7 @@ class BloodLexer : LexerBase() {
     private fun charAt(index: Int): Char =
         if (index >= 0 && index < endOffset) buffer[index] else '\u0000'
 
-    private fun isWhitespace(c: Char): Boolean = c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\u000C'
+    private fun isWhitespace(c: Char): Boolean = c == ' ' || c in '\t'..'\r'
 
     private fun isIdentStart(c: Char): Boolean = c in 'a'..'z' || c in 'A'..'Z' || c == '_'
 

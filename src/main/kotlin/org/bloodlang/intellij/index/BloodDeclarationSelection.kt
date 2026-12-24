@@ -20,9 +20,9 @@ enum class BloodDeclarationVisibility {
  * Which lookup rule produced a [BloodCandidateSelection]. The rules mirror the
  * Blood resolver's conservative visibility semantics:
  *
- *  - unqualified same-namespace lookups prefer a same-file declaration, then a
- *    unique public declaration, then a unique declaration (including a private
- *    declaration in the same namespace);
+ *  - unqualified same-namespace lookups prefer a same-file declaration, then the
+ *    package's own declaration (private included), then a unique public declaration
+ *    of another package;
  *  - qualified lookups only use a private declaration from its declaring file;
  *  - companion/member lookups prefer a same-file companion, then a unique
  *    public companion, and never expose another file's private companion.
@@ -73,6 +73,9 @@ enum class BloodSelectionReason {
 
     /** Qualified lookup found only private declaration(s) in other files. */
     PRIVATE_NOT_VISIBLE_FROM_REFERENCE_FILE,
+
+    /** Unqualified lookup found only private declaration(s) of other packages. */
+    PRIVATE_IN_OTHER_PACKAGE,
 }
 
 /**
@@ -110,6 +113,8 @@ data class BloodCandidateSelection(
                 "Unresolved: several private declarations match (${candidateFiles()})."
             BloodSelectionReason.PRIVATE_NOT_VISIBLE_FROM_REFERENCE_FILE ->
                 "Unresolved: private declaration(s) are only visible in their declaring file (${candidateFiles()})."
+            BloodSelectionReason.PRIVATE_IN_OTHER_PACKAGE ->
+                "Unresolved: private declaration(s) are only visible in their own package (${candidateFiles()})."
         }
     }
 
@@ -118,14 +123,15 @@ data class BloodCandidateSelection(
 }
 
 /**
- * A group of duplicate top-level declarations sharing qualified name, kind
- * and visibility. [files] contains distinct file names and [filePaths] distinct
- * full paths, both sorted; declarations are sorted by file path then offset.
+ * A group of conflicting top-level declarations of one qualified name. [kind] and
+ * [visibility] are `null` when the declarations differ in them. [files] contains
+ * distinct file names and [filePaths] distinct full paths, both sorted;
+ * declarations are sorted by file path then offset.
  */
 data class DuplicateDeclarationGroup(
     val qualifiedName: String,
-    val kind: IElementType,
-    val visibility: BloodDeclarationVisibility,
+    val kind: IElementType?,
+    val visibility: BloodDeclarationVisibility?,
     val files: List<String>,
     val filePaths: List<String>,
     val declarations: List<BloodTopLevelDecl>,
@@ -140,8 +146,8 @@ data class DuplicateDeclarationAnnotation(
     val declaration: BloodTopLevelDecl,
     val message: String,
     val qualifiedName: String,
-    val kind: IElementType,
-    val visibility: BloodDeclarationVisibility,
+    val kind: IElementType?,
+    val visibility: BloodDeclarationVisibility?,
     val files: List<String>,
 )
 
@@ -171,9 +177,10 @@ object BloodDeclarationSelector {
     /**
      * Unqualified name in the same namespace:
      *  1. a unique declaration in the reference file wins;
-     *  2. otherwise a unique public declaration wins;
-     *  3. otherwise a single same-namespace declaration (private allowed)
-     *     resolves; duplicates remain unresolved.
+     *  2. otherwise the reference file's package wins over other packages: its
+     *     unique public declaration, or its single private one;
+     *  3. otherwise a unique public declaration of another package resolves.
+     *     Duplicates remain unresolved.
      */
     fun selectSameNamespace(
         candidates: List<BloodTopLevelDecl>,
@@ -191,17 +198,24 @@ object BloodDeclarationSelector {
         }
 
         val public = ordered.filter { it.isPublic }
-        if (public.size == 1) {
-            return resolved(BloodSelectionMode.SAME_NAMESPACE_UNQUALIFIED, public[0], ordered, referenceFile, BloodSelectionReason.PUBLIC_UNIQUE)
+        val private = ordered.filter { it.isPrivate && BloodPackages.samePackage(it.file, referenceFile) }
+        val ownPublic = if (private.isEmpty()) {
+            public
+        } else {
+            public.filter { BloodPackages.samePackage(it.file, referenceFile) }
         }
-        if (public.size > 1) {
-            return unresolved(BloodSelectionMode.SAME_NAMESPACE_UNQUALIFIED, ordered, referenceFile, BloodSelectionReason.AMBIGUOUS_PUBLIC_DUPLICATES)
+        return when {
+            ownPublic.size == 1 ->
+                resolved(BloodSelectionMode.SAME_NAMESPACE_UNQUALIFIED, ownPublic[0], ordered, referenceFile, BloodSelectionReason.PUBLIC_UNIQUE)
+            ownPublic.size > 1 ->
+                unresolved(BloodSelectionMode.SAME_NAMESPACE_UNQUALIFIED, ordered, referenceFile, BloodSelectionReason.AMBIGUOUS_PUBLIC_DUPLICATES)
+            private.size == 1 ->
+                resolved(BloodSelectionMode.SAME_NAMESPACE_UNQUALIFIED, private[0], ordered, referenceFile, BloodSelectionReason.SAME_NAMESPACE_PRIVATE_UNIQUE)
+            private.isEmpty() ->
+                unresolved(BloodSelectionMode.SAME_NAMESPACE_UNQUALIFIED, ordered, referenceFile, BloodSelectionReason.PRIVATE_IN_OTHER_PACKAGE)
+            else ->
+                unresolved(BloodSelectionMode.SAME_NAMESPACE_UNQUALIFIED, ordered, referenceFile, BloodSelectionReason.AMBIGUOUS_PRIVATE_DECLARATIONS)
         }
-
-        if (ordered.size == 1) {
-            return resolved(BloodSelectionMode.SAME_NAMESPACE_UNQUALIFIED, ordered[0], ordered, referenceFile, BloodSelectionReason.SAME_NAMESPACE_PRIVATE_UNIQUE)
-        }
-        return unresolved(BloodSelectionMode.SAME_NAMESPACE_UNQUALIFIED, ordered, referenceFile, BloodSelectionReason.AMBIGUOUS_PRIVATE_DECLARATIONS)
     }
 
     /**
@@ -271,22 +285,18 @@ object BloodDeclarationSelector {
             return unresolved(BloodSelectionMode.COMPANION_MEMBER, ordered, referenceFile, BloodSelectionReason.AMBIGUOUS_SAME_FILE_DUPLICATES)
         }
 
-        val visible = ordered.filter { it.isPublic || it.file === referenceFile }
-        val public = visible.filter { it.isPublic }
+        val public = ordered.filter { it.isPublic }
         if (public.size == 1) {
             return resolved(BloodSelectionMode.COMPANION_MEMBER, public[0], ordered, referenceFile, BloodSelectionReason.COMPANION_PUBLIC_UNIQUE)
         }
         if (public.size > 1) {
             return unresolved(BloodSelectionMode.COMPANION_MEMBER, ordered, referenceFile, BloodSelectionReason.AMBIGUOUS_PUBLIC_DUPLICATES)
         }
-        if (visible.size == 1) {
-            return resolved(BloodSelectionMode.COMPANION_MEMBER, visible[0], ordered, referenceFile, BloodSelectionReason.COMPANION_SAME_FILE)
-        }
         return unresolved(BloodSelectionMode.COMPANION_MEMBER, ordered, referenceFile, BloodSelectionReason.PRIVATE_NOT_VISIBLE_FROM_REFERENCE_FILE)
     }
 
     private fun deterministicOrder(candidates: List<BloodTopLevelDecl>): List<BloodTopLevelDecl> =
-        candidates.sortedWith(
+        if (candidates.size < 2) candidates else candidates.sortedWith(
             compareBy<BloodTopLevelDecl> { it.file.virtualFile?.path ?: it.file.name }
                 .thenBy { it.element.textOffset }
                 .thenBy { it.qualifiedName },
@@ -312,46 +322,41 @@ object BloodDeclarationSelector {
 object BloodDeclarationDiagnostics {
 
     /**
-     * Finds duplicate declarations grouped by `(qualifiedName, kind, visibility)`.
-     * A group is reported only when it contains more than one declaration.
+     * Finds conflicting declarations. A package declares a qualified name once,
+     * whatever the kind or visibility, and a public name is unique across packages;
+     * a private name in one package does not conflict with another package's.
      * Results and member lists are deterministically sorted.
      */
     fun findDuplicateGroups(byQualifiedName: Map<String, List<BloodTopLevelDecl>>): List<DuplicateDeclarationGroup> {
         val groups = ArrayList<DuplicateDeclarationGroup>()
         for ((qualified, declarations) in byQualifiedName) {
             if (declarations.size <= 1) continue
-            val buckets = LinkedHashMap<Triple<String, IElementType, BloodDeclarationVisibility>, MutableList<BloodTopLevelDecl>>()
-            for (decl in declarations) {
-                val visibility = BloodDeclarationVisibility.of(decl)
-                val key = Triple(qualified, decl.kind, visibility)
-                buckets.getOrPut(key) { ArrayList() }.add(decl)
-            }
-            for ((key, members) in buckets) {
-                if (members.size <= 1) continue
+            for (members in conflictingSets(declarations)) {
                 val ordered = members.sortedWith(
                     compareBy<BloodTopLevelDecl> { it.file.virtualFile?.path ?: it.file.name }
                         .thenBy { it.element.textOffset },
                 )
-                val fileNames = ordered.map { it.file.name }.distinct().sorted()
-                val filePaths = ordered.map { it.file.virtualFile?.path ?: it.file.name }.distinct().sorted()
                 groups.add(
                     DuplicateDeclarationGroup(
-                        qualifiedName = key.first,
-                        kind = key.second,
-                        visibility = key.third,
-                        files = fileNames,
-                        filePaths = filePaths,
+                        qualifiedName = qualified,
+                        kind = ordered.map { it.kind }.distinct().singleOrNull(),
+                        visibility = ordered.map { BloodDeclarationVisibility.of(it) }.distinct().singleOrNull(),
+                        files = ordered.map { it.file.name }.distinct().sorted(),
+                        filePaths = ordered.map { it.file.virtualFile?.path ?: it.file.name }.distinct().sorted(),
                         declarations = ordered,
                     )
                 )
             }
         }
-        groups.sortWith(
-            compareBy<DuplicateDeclarationGroup> { it.qualifiedName }
-                .thenBy { it.kind.toString() }
-                .thenBy { it.visibility.name },
-        )
+        groups.sortWith(compareBy<DuplicateDeclarationGroup> { it.qualifiedName }.thenBy { it.filePaths.first() })
         return groups
+    }
+
+    /** Packages that export the name conflict with each other; every other package stands alone. */
+    private fun conflictingSets(declarations: List<BloodTopLevelDecl>): List<List<BloodTopLevelDecl>> {
+        val byPackage = declarations.groupBy { BloodPackages.rootOf(it.file) }.values
+        val (exporting, internal) = byPackage.partition { members -> members.any { it.isPublic } }
+        return (internal + listOf(exporting.flatten())).filter { it.size > 1 }
     }
 
     fun findDuplicateGroups(declarations: Collection<BloodTopLevelDecl>): List<DuplicateDeclarationGroup> =
@@ -361,9 +366,13 @@ object BloodDeclarationDiagnostics {
     fun annotations(groups: List<DuplicateDeclarationGroup>): List<DuplicateDeclarationAnnotation> {
         val result = ArrayList<DuplicateDeclarationAnnotation>()
         for (group in groups) {
-            val visibilityWord = if (group.visibility == BloodDeclarationVisibility.PUBLIC) "public" else "private"
-            val kindWord = group.kind.toString().removeSuffix("_DECL").lowercase().ifEmpty { "top-level" }
-            val message = "Duplicate $visibilityWord $kindWord declaration `${group.qualifiedName}` in ${group.files.joinToString()}"
+            val words = listOfNotNull(
+                "Duplicate",
+                group.visibility?.name?.lowercase(),
+                group.kind?.toString()?.removeSuffix("_DECL")?.lowercase(),
+                "declaration",
+            )
+            val message = "${words.joinToString(" ")} `${group.qualifiedName}` in ${group.files.joinToString()}"
             for (decl in group.declarations) {
                 result.add(
                     DuplicateDeclarationAnnotation(

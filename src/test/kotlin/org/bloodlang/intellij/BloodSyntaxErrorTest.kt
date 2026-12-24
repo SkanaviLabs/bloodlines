@@ -147,8 +147,8 @@ class BloodSyntaxErrorTest : BloodLightTestCase() {
                     b * c
                 let y = a &&
                     b > c
-                let z = a ??
-                    b
+                let z = a ?? b +
+                    c
                 let w = a ==
                     b
                 x
@@ -176,7 +176,7 @@ class BloodSyntaxErrorTest : BloodLightTestCase() {
         val zValue = letValue(lets.first { it.text.trimStart().startsWith("let z") })
         assertEquals(T.BINARY_EXPR, zValue.node.elementType)
         assertEquals("??", operatorText(zValue))
-        assertEquals("b", expressionChildren(zValue).last().text)
+        assertEquals("c", expressionChildren(expressionChildren(zValue).last()).last().text)
 
         val wValue = letValue(lets.first { it.text.trimStart().startsWith("let w") })
         assertEquals(T.BINARY_EXPR, wValue.node.elementType)
@@ -267,7 +267,7 @@ class BloodSyntaxErrorTest : BloodLightTestCase() {
             }
         """.trimIndent()
         val file = configure(code)
-        assertNoErrors(file)
+        assertErrors(file, "a line-leading `-` with no space starts a new statement")
         assertWholeFileConsumed(file, code)
 
         val lets = elementsOfType(T.LET_DECL, file)

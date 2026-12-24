@@ -511,15 +511,15 @@ class BloodFindUsagesRenameTest : BloodLightTestCase() {
         val support = BloodRefactoringSupportProvider()
         assertTrue(
             "In-place rename must be offered for companions",
-            support.isInplaceRenameAvailable(companion, null),
+            support.isMemberInplaceRenameAvailable(companion, null),
         )
         assertTrue(
             "In-place rename must still be offered for free functions",
-            support.isInplaceRenameAvailable(freeFunction, null),
+            support.isMemberInplaceRenameAvailable(freeFunction, null),
         )
         assertTrue(
             "In-place rename must still be offered for locals",
-            support.isInplaceRenameAvailable(parameter, null),
+            support.isMemberInplaceRenameAvailable(parameter, null),
         )
 
         val findUsagesProvider = BloodFindUsagesProvider()

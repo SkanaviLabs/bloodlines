@@ -213,7 +213,7 @@ class BloodHighlightingTest : BloodLightTestCase() {
         val file = configure(
             """
             pub fn f(x: u64) -> u64 {
-                let is = x
+                let is = x;
                 is
             }
             """.trimIndent(),

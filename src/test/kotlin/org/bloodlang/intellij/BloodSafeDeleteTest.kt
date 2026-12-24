@@ -400,18 +400,96 @@ class BloodSafeDeleteTest : BloodLightTestCase() {
             """.trimIndent(),
         )
         val target = targetAtCaret()
-        val declaration = target.namedElement
-        assertNotNull("Expected a PsiNamedElement for the function", declaration)
+        val declaration = target.element
+        
 
         val delegate = BloodSafeDeleteProcessorDelegate()
-        assertTrue(delegate.handlesElement(declaration!!))
+        assertTrue(delegate.handlesElement(declaration))
         assertFalse(delegate.handlesElement(myFixture.file))
 
         val usages = ArrayList<com.intellij.usageView.UsageInfo>()
         val info = delegate.findUsages(declaration, arrayOf(declaration), usages)
         assertNotNull(info)
         assertEquals("Delegate should report the call site", 1, usages.size)
-        val conflicts = delegate.findConflicts(declaration, arrayOf(declaration))
-        assertTrue("Delegate should report conflicts", conflicts.isNotEmpty())
+        val conflicts = com.intellij.util.containers.MultiMap<com.intellij.psi.PsiElement, String>()
+        delegate.findConflicts(declaration, arrayOf(declaration), usages.toTypedArray(), conflicts)
+        assertFalse("Delegate should report conflicts", conflicts.isEmpty)
+    }
+
+    // ------------------------------------------------------------------
+    // Code that depends on a declaration without naming it
+    // ------------------------------------------------------------------
+
+    private fun assertRefused(code: String, message: String) {
+        configure(code)
+        val refused = assertRefusedUnchanged(targetAtCaret())
+        assertTrue(
+            "Expected `$message` in ${refused.analysis.conflicts}",
+            refused.analysis.conflicts.any { it.contains(message) },
+        )
+    }
+
+    private fun assertDeletes(code: String, expected: String) {
+        configure(code)
+        val outcome = processor().deleteTarget(targetAtCaret())
+        assertTrue("Expected deletion, got ${(outcome as? BloodSafeDeleteOutcome.Refused)?.analysis?.conflicts}", outcome.deleted)
+        myFixture.checkResult(expected)
+        assertNoErrors()
+    }
+
+    fun testParameterWithArgumentsAtCallSitesIsKept() {
+        assertRefused("fn f(a: u64, <caret>b: u64) -> u64 { a }\nfn g() -> u64 { f(1, 2) }\n", "referenced")
+        assertRefused("struct L { x: u64 }\nfn L.m(l: L, <caret>b: u64) -> u64 { l.x }\nfn g(l: L) -> u64 { l.m(2) }\n", "referenced")
+        assertRefused("fn f(<caret>a: u64) -> u64 { f(1) }\n", "referenced")
+        assertDeletes(
+            "fn f(a: u64, <caret>b: u64 = 2) -> u64 { a }\nfn g() -> u64 { f(1) }\n",
+            "fn f(a: u64) -> u64 { a }\nfn g() -> u64 { f(1) }\n",
+        )
+    }
+
+    fun testParameterOfAnImplementedOperationIsKept() {
+        assertRefused(
+            "trait S { fn m(s: Self, k: u64) -> u64; }\nstruct Q { w: u64 }\nimpl S for Q { fn m(s: Q, <caret>k: u64) -> u64 { 1 } }\n",
+            "referenced",
+        )
+    }
+
+    fun testTypeParameterWithExplicitArgumentsIsKept() {
+        assertRefused("fn f<<caret>T>(a: u64) -> u64 { a }\nfn g() -> u64 { f<u64>(1) }\n", "referenced")
+        assertRefused("struct B<<caret>T> { a: u64 }\nfn g(b: B<u64>) -> u64 { b.a }\n", "referenced")
+        assertRefused("fn f<<caret>T>() -> u64 { Vec.new<T>().len() }\n", "referenced")
+    }
+
+    fun testLetWithSideEffectsIsKept() {
+        assertRefused("fn launch() -> u64 { 1 }\nfn f() -> u64 {\n    let <caret>x = launch()\n    2\n}\n", "side effects")
+    }
+
+    fun testOperationsKeepTheirOtherSide() {
+        val trait = "trait S { fn m(s: Self) -> u64; fn d(s: Self) -> u64 { 1 } }\nstruct Q { w: u64 }\n"
+        assertRefused(trait.replace("fn m", "fn <caret>m") + "impl S for Q { fn m(s: Q) -> u64 { 1 } }\n", "referenced")
+        assertRefused(trait + "impl S for Q { fn <caret>m(s: Q) -> u64 { 1 } }\n", "required by `S`")
+        assertRefused("struct Q { w: u64 }\nimpl std.Show for Q { fn <caret>show(s: Q) -> u64 { 1 } }\n", "was not found")
+        assertDeletes(
+            trait + "impl S for Q {\n    fn m(s: Q) -> u64 { 1 }\n    fn <caret>d(s: Q) -> u64 { 2 }\n}\n",
+            trait + "impl S for Q {\n    fn m(s: Q) -> u64 { 1 }\n}\n",
+        )
+    }
+
+    fun testPositionalPayloadIsAUsageOfTheField() {
+        assertRefused("enum S { Paid { <caret>at: u64 }, Open }\nfn f() -> S { S.Paid(3) }\n", "referenced")
+    }
+
+    fun testUsageRightAfterTheDeletedTextIsFound() {
+        assertRefused("fn f() -> u64 { let <caret>x = 1;x }\n", "referenced")
+    }
+
+    fun testIndexingRefusesInsteadOfReportingNoUsages() {
+        configure("fn <caret>f() -> u64 { 1 }\nfn g() -> u64 { f() }\n")
+        val target = targetAtCaret()
+        com.intellij.testFramework.DumbModeTestUtils.runInDumbModeSynchronously(project) {
+            val analysis = processor().analyzeTarget(target)
+            assertFalse(analysis.isSafe)
+            assertTrue(analysis.conflicts.single().contains("being indexed"))
+        }
     }
 }

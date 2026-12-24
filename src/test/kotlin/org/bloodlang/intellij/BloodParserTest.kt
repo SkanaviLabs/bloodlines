@@ -227,7 +227,7 @@ class BloodParserTest : BloodLightTestCase() {
                 Open
                 Paid { at: u64, note: str = "" }
                 Pt(u64, Option<u64>)
-                Closed = 3
+                Closed
             }
         """.trimIndent()
         val file = configure(code)
@@ -472,7 +472,7 @@ class BloodParserTest : BloodLightTestCase() {
             fn f(
                 a: Box<dyn Shape>,
                 b: Vec<buf<u8>>,
-                c: [simd<u8x32>; 4],
+                c: [simd<u8, 32>; 4],
                 d: Box<String>,
                 e: Vec<Substring>,
             ) -> Box<dyn Shape> {
@@ -485,7 +485,7 @@ class BloodParserTest : BloodLightTestCase() {
             }
         """.trimIndent()
         val file = configure(code)
-        assertNoErrors(file)
+        assertErrors(file, "`String` is not a type", "`Substring` is not a type")
 
         val contextual = PsiTreeUtil.findChildrenOfType(file, com.intellij.extapi.psi.ASTWrapperPsiElement::class.java)
             .filter { it.node.elementType === T.CONTEXTUAL_KEYWORD }
@@ -503,8 +503,7 @@ class BloodParserTest : BloodLightTestCase() {
         }
         // Non-head type names inside nested positions remain references as before.
         assertTrue(refs.any { it.text == "Shape" })
-        assertTrue(refs.any { it.text == "u8" })
-        assertTrue(refs.any { it.text == "u8x32" })
+        assertEquals("buf and simd elements", 2, refs.count { it.text == "u8" })
     }
 
     // ------------------------------------------------------------------
@@ -536,7 +535,7 @@ class BloodParserTest : BloodLightTestCase() {
             }
         """.trimIndent()
         val file = configure(code)
-        assertNoErrors(file)
+        assertErrors(file, "a struct literal cannot be written unparenthesized", "cannot be written unparenthesized in a `match` header")
         val text = file.text
         val refs = references(file)
 
@@ -626,11 +625,10 @@ class BloodParserTest : BloodLightTestCase() {
             fn f() -> u64 {
                 let max_concurrency = 2
                 let hit = 0
-                scope(max_concurrency = 2)
+                scope(max_concurrency = 2) { run() }
                 all {
-                    hit = race {
-                        run(max_concurrency = 3)
-                    }
+                    run()
+                    race { run(), run() }
                 }
                 let value = 1
                 value = 2
@@ -641,8 +639,7 @@ class BloodParserTest : BloodLightTestCase() {
         assertNoErrors(file)
         val refs = references(file)
 
-        // Labels in `scope(max_concurrency = 2)` and `all { hit = race { ... } }`
-        // are plain leaves, not references.
+        // The label in `scope(max_concurrency = 2)` is a plain leaf, not a reference.
         assertEquals("max_concurrency labels must not be references", 0, refs.count { it.text == "max_concurrency" })
         assertEquals("hit label must not be a reference", 0, refs.count { it.text == "hit" })
         assertEquals("race head word must not be a reference", 0, refs.count { it.text == "race" })

@@ -82,8 +82,13 @@ class BloodSafeDeleteHandler : com.intellij.refactoring.RefactoringActionHandler
             )
             return
         }
-        for (target in targets) {
-            processor.deleteTarget(target)
+        val refused = targets.map { processor.deleteTarget(it) }.filterIsInstance<BloodSafeDeleteOutcome.Refused>()
+        if (refused.isNotEmpty()) {
+            Messages.showWarningDialog(
+                project,
+                "Some declarations were not deleted.\n\n${refused.joinToString("\n\n") { it.analysis.describeProblems() }}",
+                "Safe Delete (Blood)",
+            )
         }
     }
 }

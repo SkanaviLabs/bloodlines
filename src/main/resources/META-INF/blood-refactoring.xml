@@ -1,28 +1,4 @@
-<!--
-  Blood refactoring registrations: Safe Delete and Extract Variable/Function.
-
-  This file is a standalone plugin-descriptor fragment. Include its contents in
-  the main src/main/resources/META-INF/plugin.xml (or load it via XInclude):
-
-    <xi:include href="blood-refactoring.xml"/>
-
-  with xmlns:xi="http://www.w3.org/2001/XInclude" declared on the root
-  <idea-plugin> element.
-
-  Integration with RefactoringSupportProvider (owned by the rename provider):
-    override fun isSafeDeleteAvailable(element: PsiElement): Boolean =
-        BloodSafeDeleteProcessor.targetFor(element) != null
-    override fun getIntroduceVariableHandler(): RefactoringActionHandler =
-        BloodIntroduceVariableHandler()
-    override fun getExtractMethodHandler(): RefactoringActionHandler =
-        BloodExtractFunctionHandler()
-  After wiring those provider methods, the platform IntroduceVariable,
-  ExtractMethod and SafeDelete actions also work (the Safe Delete delegate
-  performs the same region-aware deletion inside prepareForDeletion); the
-  Blood-named actions below remain available in the Blood Refactorings submenu.
-  No keyboard shortcuts are assigned, so there is no conflict with rename or
-  any platform shortcut.
--->
+<!-- Blood refactorings: Safe Delete, Extract Variable and Extract Function. Included by plugin.xml. -->
 <idea-plugin>
     <extensions defaultExtensionNs="com.intellij">
         <!-- Platform Safe Delete delegate (usages/conflicts) for Blood declarations. -->

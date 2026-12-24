@@ -175,7 +175,6 @@ class BloodAdvancedAstSemanticsTest : BloodLightTestCase() {
                 let opt = sql"SELECT ${'$'}id".query_opt<u64>()
                 let v = sql"SELECT ${'$'}id".query_opt<u64>()?
                 let direct = Query"raw"
-                let taggedSome = Option<bool>.Some"payload"
                 n + sqlRows + v
             }
             """.trimIndent(),
@@ -186,7 +185,6 @@ class BloodAdvancedAstSemanticsTest : BloodLightTestCase() {
         assertBindingType("opt", "Option<u64>")
         assertBindingType("v", "u64")
         assertBindingType("direct", "Query")
-        assertBindingType("taggedSome", "Option<bool>")
 
         // Postfix member navigation and companion call chains.
         assertFieldAt(offsetOf("q.rows") + 2, "Query", "rows")

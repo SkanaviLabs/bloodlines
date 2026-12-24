@@ -78,7 +78,7 @@ object BloodMemberNames {
         }
         val named = composite as? PsiNamedElement
         if (named != null) {
-            val name = safeName(named)
+            val name = named.name
             if (!name.isNullOrEmpty()) return T.semanticName(name)
         }
         val nameNode = composite.node?.findChildByType(T.NAME)
@@ -131,19 +131,6 @@ object BloodMemberNames {
         return null
     }
 
-    /** All direct identifier leaves of a composite, skipping nested composites. */
-    fun directIdentifierLeaves(composite: PsiElement): List<PsiElement> {
-        val result = ArrayList<PsiElement>()
-        var child = composite.node.firstChildNode
-        while (child != null) {
-            if (child.elementType === T.IDENTIFIER && child.firstChildNode == null) {
-                result.add(child.psi)
-            }
-            child = child.treeNext
-        }
-        return result
-    }
-
     private fun firstDirectIdentifier(composite: PsiElement): PsiElement? {
         var child = composite.node.firstChildNode
         while (child != null) {
@@ -164,11 +151,5 @@ object BloodMemberNames {
             node = node.treeNext
         }
         return null
-    }
-
-    private fun safeName(named: PsiNamedElement): String? = try {
-        named.name
-    } catch (e: Exception) {
-        null
     }
 }

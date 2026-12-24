@@ -68,7 +68,7 @@ class BloodMemberRenameTest : BloodLightTestCase() {
         val findUsages = BloodFindUsagesProvider()
         val processor = BloodRenamePsiElementProcessor()
         for (member in listOf(field, variant, traitOp, serviceOp, layerOp)) {
-            assertTrue(support.isInplaceRenameAvailable(member, null))
+            assertTrue(support.isMemberInplaceRenameAvailable(member, null))
             assertTrue(findUsages.canFindUsagesFor(member))
             assertTrue(processor.canProcessElement(member))
             member.checkSetName("renamed_${member.name}")
@@ -408,7 +408,7 @@ class BloodMemberRenameTest : BloodLightTestCase() {
         myFixture.renameElementAtCaret("hello")
         myFixture.checkResult(
             """
-            service Greeter { fn greet(name: str) -> str; }
+            service Greeter { fn hello(name: str) -> str; }
             layer Greeter.Plain: Greeter { fn hello(name: str) -> str { "hi" } }
             fn call() -> str {
                 Greeter.Plain.hello("x")

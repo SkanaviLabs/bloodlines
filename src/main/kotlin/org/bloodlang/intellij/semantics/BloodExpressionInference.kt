@@ -1,5 +1,6 @@
 package org.bloodlang.intellij.semantics
 
+import com.intellij.openapi.progress.ProgressManager
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
 import com.intellij.psi.tree.IElementType
@@ -7,7 +8,6 @@ import org.bloodlang.intellij.BloodTypes as T
 import org.bloodlang.intellij.psi.BloodFile
 import org.bloodlang.intellij.psi.BloodNamedElementImpl
 import org.bloodlang.intellij.psi.BloodReferenceExprImpl
-import org.bloodlang.intellij.resolve.BloodFileModel
 import org.bloodlang.intellij.resolve.BloodTopLevelDecl
 
 /**
@@ -16,21 +16,21 @@ import org.bloodlang.intellij.resolve.BloodTopLevelDecl
  *
  * Values are inferred from expression nodes (`PATH_EXPR`, `LITERAL_EXPR`,
  * `CALL_EXPR`, `FIELD_EXPR`, `CONSTRUCT_EXPR`, control/try/catch nodes, ...).
- * Patterns keep their flat token layout inside their owning pattern container,
- * so pattern binder and leading-dot expected-type logic continues to read the
- * container's direct children. Anything that cannot be inferred degrades to
+ * Patterns are typed as a whole by [BloodPatternTyping]. Anything that cannot be inferred degrades to
  * `null`/`Unknown`; the engine never guesses a target from an unrelated
  * same-named declaration.
  */
 internal class BloodExpressionInference(private val session: BloodSemanticSession) {
 
     private val members: BloodMemberResolver get() = session.members
-    private val binderCache = HashMap<PsiElement, BloodType?>()
-    private val binderVisiting = HashSet<PsiElement>()
-    private val refCache = HashMap<PsiElement, BloodReceiver?>()
-    private val refVisiting = HashSet<PsiElement>()
-    private val expectedVisiting = HashSet<PsiElement>()
-    private val catchFailureCache = HashMap<PsiElement, List<BloodType>>()
+    private val bindings = session.guard.Memo<BloodType?>(null)
+    private val expressions = session.guard.Memo<BloodReceiver?>(null)
+    private val references = session.guard.Memo<BloodReceiver?>(null)
+    private val expectations = session.guard.Memo<List<BloodType>>(emptyList())
+    private val constants = session.guard.Memo<BloodType?>(null)
+    private val failures = session.guard.Memo<List<BloodType>>(emptyList())
+    private val patterns = session.guard.Memo<BloodPatternTyping?>(null)
+    private var orderingBindings = false
 
     // ------------------------------------------------------------------
     // Public API
@@ -57,33 +57,76 @@ internal class BloodExpressionInference(private val session: BloodSemanticSessio
         }
     }
 
-    fun inferReceiverAt(element: PsiElement): BloodReceiver? = inferExpression(element)
+    /** Receiver of any expression node; the refactorings ask it for types of selections and callees. */
+    fun inferReceiverAt(expression: PsiElement): BloodReceiver? = inferExpression(expression)
 
     fun inferReferenceType(reference: BloodReferenceExprImpl): BloodType? =
         inferReferenceReceiver(reference)?.asValueType()
 
-    fun inferReferenceReceiver(reference: BloodReferenceExprImpl): BloodReceiver? {
-        if (refCache.containsKey(reference)) return refCache[reference]
-        if (!refVisiting.add(reference)) return null
+    fun inferReferenceReceiver(reference: BloodReferenceExprImpl): BloodReceiver? =
+        references.get(reference) { computeReferenceReceiver(reference) }
+
+    fun inferBindingType(element: PsiElement): BloodType? {
+        inferEarlierBindings(element)
+        return bindings.get(element) { computeBindingType(element).takeIf { it != BloodType.Never } }
+    }
+
+    /**
+     * Infers the bindings [element] depends on, earliest first. A long run of `let x = x + 1`
+     * would otherwise recurse once per statement.
+     */
+    private fun inferEarlierBindings(element: PsiElement) {
+        if (orderingBindings || bindings.isCached(element)) return
+        orderingBindings = true
         try {
-            val result = computeReferenceReceiver(reference)
-            refCache[reference] = result
-            return result
+            val visited = hashSetOf(element)
+            val pending = ArrayDeque<Pair<PsiElement, Iterator<PsiElement>>>()
+            pending.addLast(element to bindingDependencies(element).iterator())
+            while (pending.isNotEmpty()) {
+                val (binding, dependencies) = pending.last()
+                if (dependencies.hasNext()) {
+                    val next = dependencies.next()
+                    if (visited.add(next) && !bindings.isCached(next)) {
+                        pending.addLast(next to bindingDependencies(next).iterator())
+                    }
+                } else {
+                    pending.removeLast()
+                    if (binding !== element) inferBindingType(binding)
+                }
+            }
         } finally {
-            refVisiting.remove(reference)
+            orderingBindings = false
         }
     }
 
-    fun inferBindingType(element: PsiElement): BloodType? {
-        if (binderCache.containsKey(element)) return binderCache[element]
-        if (!binderVisiting.add(element)) return null
-        val computed = try {
-            computeBindingType(element)
-        } finally {
-            binderVisiting.remove(element)
+    /** Local binders read by the expression that gives [binding] its value. */
+    private fun bindingDependencies(binding: PsiElement): List<PsiElement> {
+        ProgressManager.checkCanceled()
+        val source = bindingSource(binding) ?: return emptyList()
+        val result = ArrayList<PsiElement>()
+        fun collect(element: PsiElement) {
+            when (element.node?.elementType) {
+                T.CLOSURE -> return
+                T.REFERENCE_EXPR -> session.model.resolveLocal(T.semanticName(element.text), element.textRange.startOffset)
+                    ?.let { if (it.kind === T.BINDER) result.add(it.element) }
+                else -> element.children.forEach { collect(it) }
+            }
         }
-        binderCache[element] = computed
-        return computed
+        collect(source)
+        return result
+    }
+
+    private fun bindingSource(binding: PsiElement): PsiElement? {
+        val container = patternContainerOf(binding) ?: return null
+        val items = significant(container)
+        return when (container.node.elementType) {
+            T.LET_DECL -> expressionAfterEq(container)
+            T.FOR_EXPR -> iterableOfFor(container)
+            T.IS_EXPR -> expressionChildren(container).firstOrNull()
+            T.MATCH_ARM -> container.parent?.let { matchScrutineeOf(it) }
+            T.LOOP_EXPR -> items.dropWhile { it !== binding }.firstOrNull { isExpressionNode(it) }
+            else -> null
+        }
     }
 
     fun receiverForLocal(element: PsiElement): BloodReceiver =
@@ -151,7 +194,6 @@ internal class BloodExpressionInference(private val session: BloodSemanticSessio
                 return null
             }
         }
-        // Pattern containers keep leading-dot variant references as direct children.
         val expected = inferExpectedTypesAt(ref)
         if (expected.isEmpty()) return null
         return resolveVariantOnExpected(expected, T.semanticName(ref.text))
@@ -171,19 +213,21 @@ internal class BloodExpressionInference(private val session: BloodSemanticSessio
 
     private fun sameVariantResolution(a: BloodMemberResolution, b: BloodMemberResolution): Boolean {
         if (a.target !== b.target) return false
-        val at = a.receiver?.asValueType()?.displayName()
-        val bt = b.receiver?.asValueType()?.displayName()
-        return at == bt
+        return a.receiver?.asValueType() == b.receiver?.asValueType()
+    }
+
+    /** The variant a bare pattern name (`Some(v)`, `None`) stands for; the matched type has first say. */
+    fun resolveBarePatternVariant(ref: BloodReferenceExprImpl): BloodMemberResolution? {
+        val matched = patternContainerOf(ref)?.let { patternTyping(it) }?.matchedTypes(ref) ?: return null
+        return resolveVariantOnExpected(matched, T.semanticName(ref.text))
     }
 
     fun inferExpectedTypesAt(element: PsiElement): List<BloodType> {
-        val result = expectedTypesForElement(element)
-        val dedup = LinkedHashMap<String, BloodType>()
-        for (t in result) {
-            if (t == BloodType.Unknown) continue
-            dedup.putIfAbsent(t.displayName(), t)
+        val result = ArrayList<BloodType>()
+        for (type in expectedTypesForElement(element)) {
+            if (type != BloodType.Unknown && type !in result) result.add(type)
         }
-        return dedup.values.toList()
+        return result
     }
 
     /**
@@ -202,56 +246,27 @@ internal class BloodExpressionInference(private val session: BloodSemanticSessio
             return fieldTargetForOwner(owner, label)
         }
         if (parentType in PATTERN_CONTAINERS) {
-            if (!isInPatternPart(parent, anchor)) return null
-            val expected = patternExpectedFor(parent)
-            if (expected.isEmpty()) return null
-            val variantName = patternNameBefore(parent, anchor)
-            val targets = ArrayList<PsiElement>()
-            for (type in expected) {
-                val normalized = members.normalizeAliasType(type)
-                if (normalized !is BloodType.Resolved) continue
-                val decl = normalized.decl
-                val target = when (decl.kind) {
-                    T.STRUCT_DECL -> members.findFieldNameElement(decl, label)
-                    T.ENUM_DECL -> variantName?.let {
-                        members.variantFieldNameElement(decl, normalized.args, it, label)
-                    }
-                    else -> null
-                } ?: continue
-                targets.add(target)
-            }
-            if (targets.isEmpty()) return null
-            val first = targets[0]
-            return if (targets.all { it === first }) first else null
+            return patternContainerOf(anchor)?.let { patternTyping(it) }?.fieldTarget(anchor)
         }
         return null
     }
 
     private fun fieldTargetForOwner(owner: BloodReceiver, label: String): PsiElement? {
         return when (owner) {
-            is BloodReceiver.TypeQualifier -> when (val type = owner.type) {
-                is BloodType.Resolved -> if (type.decl.kind === T.STRUCT_DECL) {
-                    members.findFieldNameElement(type.decl, label)
-                } else {
-                    null
-                }
-                else -> null
-            }
-            is BloodReceiver.Value -> when (val type = owner.type) {
-                is BloodType.Resolved -> if (type.decl.kind === T.STRUCT_DECL) {
-                    members.findFieldNameElement(type.decl, label)
-                } else {
-                    null
-                }
-                else -> null
-            }
+            is BloodReceiver.TypeQualifier -> structFieldTarget(owner.type, label)
+            is BloodReceiver.Value -> structFieldTarget(owner.type, label)
             is BloodReceiver.Constructor -> {
                 val info = owner.info
                 val enumDecl = info.enumDecl ?: return null
-                members.variantFieldNameElement(enumDecl, info.enumType.arguments(), info.variantName, label)
+                members.variantFieldNameElement(enumDecl, info.variantName, label)
             }
             else -> null
         }
+    }
+
+    private fun structFieldTarget(type: BloodType, label: String): PsiElement? {
+        val struct = members.normalizeAliasType(type) as? BloodType.Resolved ?: return null
+        return if (struct.decl.kind === T.STRUCT_DECL) members.findFieldNameElement(struct.decl, label) else null
     }
 
     private fun fieldLabelText(element: PsiElement): String? {
@@ -275,11 +290,9 @@ internal class BloodExpressionInference(private val session: BloodSemanticSessio
                 val returnType = members.builtinStaticCallResult(callee.ownerType, callee.name, argTypes)
                 if (returnType != null) BloodReceiver.Value(returnType) else null
             }
-            is BloodReceiver.Value -> when (callee.type) {
-                is BloodType.Builtin, is BloodType.Resolved, is BloodType.Slice,
-                is BloodType.Array, is BloodType.Tuple -> BloodReceiver.Value(callee.type)
-                else -> null
-            }
+            is BloodReceiver.BuiltinMember -> BloodReceiver.Value(callee.result)
+            is BloodReceiver.Value ->
+                (members.normalizeAliasType(callee.type) as? BloodType.Function)?.let { BloodReceiver.Value(it.ret) }
             is BloodReceiver.TypeQualifier -> when (val type = callee.type) {
                 is BloodType.Resolved -> BloodReceiver.Value(type)
                 is BloodType.Builtin -> BloodReceiver.Value(type)
@@ -287,9 +300,6 @@ internal class BloodExpressionInference(private val session: BloodSemanticSessio
             }
         }
     }
-
-    fun callReturnType(callable: BloodCallable, argTypes: List<BloodType>): BloodType? =
-        members.callReturnType(callable, argTypes)
 
     // ------------------------------------------------------------------
     // AST helpers
@@ -306,7 +316,8 @@ internal class BloodExpressionInference(private val session: BloodSemanticSessio
     private fun calleeExpressionOfCall(call: PsiElement): PsiElement? =
         expressionChildren(call).firstOrNull()
 
-    private fun isCalleeInCall(node: PsiElement): Boolean {
+    /** Whether [node], possibly parenthesized or with type arguments, is what a call calls. */
+    fun isCalleeInCall(node: PsiElement): Boolean {
         var current = node
         var guard = 0
         while (guard++ < 32) {
@@ -327,9 +338,7 @@ internal class BloodExpressionInference(private val session: BloodSemanticSessio
         val text = element.text
         return when (type) {
             T.INTEGER -> {
-                val suffix = listOf("usize", "isize", "u128", "i128", "u16", "u32", "u64", "i16", "i32", "i64", "u8", "i8")
-                    .firstOrNull { text.contains(it) && !text.startsWith("0x") }
-                    ?: "u64"
+                val suffix = integerSuffix(text) ?: "u64"
                 BloodType.Builtin(suffix)
             }
             T.FLOAT -> {
@@ -337,7 +346,7 @@ internal class BloodExpressionInference(private val session: BloodSemanticSessio
                 BloodType.Builtin(suffix)
             }
             T.CHAR -> BloodType.Builtin("char")
-            T.STRING, T.STRING_LITERAL, T.RAW_STRING, T.BLOCK_STRING, T.C_STRING -> BloodType.Builtin("str")
+            T.STRING_LITERAL, T.RAW_STRING, T.C_STRING -> BloodType.Builtin("str")
             T.BYTE_STRING -> BloodType.Array(BloodType.Builtin("u8"), null)
             T.KEYWORD -> when (element.text) {
                 "true", "false" -> BloodType.Builtin("bool")
@@ -347,11 +356,16 @@ internal class BloodExpressionInference(private val session: BloodSemanticSessio
         }
     }
 
+    private fun integerSuffix(text: String): String? = INTEGER_SUFFIXES.firstOrNull { text.endsWith(it) }
+
     // ------------------------------------------------------------------
     // Expression inference
     // ------------------------------------------------------------------
 
-    private fun inferExpression(element: PsiElement): BloodReceiver? {
+    private fun inferExpression(element: PsiElement): BloodReceiver? =
+        expressions.get(element) { computeExpression(element) }
+
+    private fun computeExpression(element: PsiElement): BloodReceiver? {
         val type = element.node?.elementType ?: return null
         return when (type) {
             T.PATH_EXPR -> inferPathExpr(element, null)
@@ -362,7 +376,9 @@ internal class BloodExpressionInference(private val session: BloodSemanticSessio
             T.COMPREHENSION_EXPR -> inferComprehension(element)
             T.UNARY_EXPR -> inferUnary(element)
             T.BINARY_EXPR -> inferBinary(element)
-            T.ASSIGN_EXPR -> inferAssign(element)
+            // Assignment values are not used as value expressions.
+            T.ASSIGN_EXPR -> null
+            T.RETURN_EXPR, T.BREAK_EXPR, T.CONTINUE_EXPR, T.FAIL_EXPR -> BloodReceiver.Value(BloodType.Never)
             T.RANGE_EXPR -> inferRange(element)
             T.IS_EXPR -> BloodReceiver.Value(BloodType.Builtin("bool"))
             T.FIELD_EXPR -> inferFieldExpr(element)
@@ -445,8 +461,14 @@ internal class BloodExpressionInference(private val session: BloodSemanticSessio
                 val unwrapped = unwrapOptionOrResult(leftType)
                 return BloodReceiver.Value(unwrapped ?: leftType)
             }
-            "+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>" -> {
-                val types = listOfNotNull(left, right).filter { it != BloodType.Unknown }
+            "<<", ">>" -> return left?.let { BloodReceiver.Value(members.arithmeticType(it)) }
+            "+", "-", "*", "/", "%", "&", "|", "^" -> {
+                // An unsuffixed literal takes the type of the other operand.
+                val typed = listOf(operands.first() to left, operands.last() to right)
+                    .let { sides -> sides.filterNot { isUntypedLiteral(it.first) }.ifEmpty { sides } }
+                val types = typed.mapNotNull { it.second }
+                    .filter { it != BloodType.Unknown && it != BloodType.Never }
+                    .map { members.arithmeticType(it) }
                 if (types.isEmpty()) return null
                 if (types.size == 1) return BloodReceiver.Value(types[0])
                 val unified = members.unifyResultTypes(types) ?: return null
@@ -460,10 +482,12 @@ internal class BloodExpressionInference(private val session: BloodSemanticSessio
         }
     }
 
-    private fun inferAssign(node: PsiElement): BloodReceiver? {
-        // Assignment values are not used as value expressions; RHS expectations
-        // are handled through the ASSIGN_EXPR parent context.
-        return null
+    private fun isUntypedLiteral(expression: PsiElement): Boolean = when (expression.node?.elementType) {
+        T.PAREN_EXPR, T.UNARY_EXPR -> expressionChildren(expression).lastOrNull()?.let { isUntypedLiteral(it) } == true
+        T.LITERAL_EXPR -> significant(expression).firstOrNull()?.let {
+            it.node.elementType === T.CHAR || it.node.elementType === T.INTEGER && integerSuffix(it.text) == null
+        } == true
+        else -> false
     }
 
     private fun inferRange(node: PsiElement): BloodReceiver? {
@@ -482,8 +506,8 @@ internal class BloodExpressionInference(private val session: BloodSemanticSessio
         return BloodReceiver.Value(unwrapped)
     }
 
-    private fun unwrapOptionOrResult(type: BloodType): BloodType? {
-        return when (type) {
+    private fun unwrapOptionOrResult(aliased: BloodType): BloodType? {
+        return when (val type = members.normalizeAliasType(aliased)) {
             is BloodType.Builtin -> if (type.name == "Option" || type.name == "Result") type.args.firstOrNull() else null
             is BloodType.Resolved -> {
                 val name = type.decl.semanticName
@@ -502,44 +526,42 @@ internal class BloodExpressionInference(private val session: BloodSemanticSessio
         } ?: return null
         if (member.node.elementType === T.INTEGER) {
             val index = member.text.trim().toIntOrNull() ?: return null
-            val tuple = receiver.asValueType() as? BloodType.Tuple ?: return null
-            val element = tuple.elements.getOrNull(index) ?: return null
+            val element = tupleElement(receiver, index) ?: return null
             return BloodReceiver.Value(element)
         }
         val name = T.semanticName(member.text)
         return members.resolveMember(receiver, name, session.file, session.model, isCalleeInCall(field))?.receiver
     }
 
+    private fun tupleElement(receiver: BloodReceiver, index: Int): BloodType? {
+        val type = receiver.asValueType() ?: return null
+        return (members.normalizeAliasType(type) as? BloodType.Tuple)?.elements?.getOrNull(index)
+    }
+
     private fun inferIndexExpr(node: PsiElement): BloodReceiver? {
         val exprs = expressionChildren(node)
         if (exprs.size < 2) return null
-        val baseType = inferExpression(exprs.first())?.asValueType() ?: return null
+        val baseType = inferExpression(exprs.first())?.asValueType()?.let { members.normalizeAliasType(it) } ?: return null
         val indexNode = exprs.last()
         if (indexNode.node.elementType === T.RANGE_EXPR) {
             return when (baseType) {
                 is BloodType.Slice, is BloodType.Array -> BloodReceiver.Value(baseType)
                 is BloodType.Builtin -> when (baseType.name) {
                     "str", "String", "Substring" -> BloodReceiver.Value(BloodType.Builtin("str"))
-                    "Vec", "List" -> BloodReceiver.Value(BloodType.Slice(baseType.args.firstOrNull() ?: BloodType.Unknown))
+                    "Vec" -> BloodReceiver.Value(BloodType.Slice(baseType.args.firstOrNull() ?: BloodType.Unknown))
                     else -> null
                 }
                 else -> null
             }
         }
-        if (baseType is BloodType.Tuple) {
-            val literal = indexNode as? PsiElement
-            val n = literal?.let { extractIntegerLiteral(it) }
-            if (n != null) return baseType.elements.getOrNull(n)?.let { BloodReceiver.Value(it) }
+        // Only sequences support `[]`; a `Map` is read with `get`.
+        val element = when (baseType) {
+            is BloodType.Slice -> baseType.element
+            is BloodType.Array -> baseType.element
+            is BloodType.Builtin -> if (baseType.name in INDEXABLE) baseType.args.firstOrNull() else null
+            else -> null
         }
-        return elementTypeOf(baseType)?.let { BloodReceiver.Value(it) }
-    }
-
-    private fun extractIntegerLiteral(node: PsiElement): Int? {
-        if (node.node?.elementType === T.LITERAL_EXPR) {
-            val child = significant(node).firstOrNull() ?: return null
-            if (child.node.elementType === T.INTEGER) return child.text.trim().trimEnd('u', 'l', 'i').toIntOrNull()
-        }
-        return null
+        return element?.let { BloodReceiver.Value(it) }
     }
 
     private fun inferCallExpr(call: PsiElement): BloodReceiver? {
@@ -667,17 +689,15 @@ internal class BloodExpressionInference(private val session: BloodSemanticSessio
     }
 
     private fun inferCallArgumentTypes(call: PsiElement): List<BloodType> {
+        val arguments = significant(call).firstOrNull { it.node.elementType === T.ARGUMENT_LIST }
+            ?.let { significant(it) }.orEmpty()
         val result = ArrayList<BloodType>()
-        val argList = significant(call).firstOrNull { it.node.elementType === T.ARGUMENT_LIST }
-        if (argList != null) {
-            for (arg in significant(argList)) {
-                val argType = arg.node.elementType
-                if (argType !== T.ARGUMENT && argType !== T.NAMED_ARGUMENT) continue
-                val valueExpr = expressionChildren(arg).firstOrNull()
-                val type = valueExpr?.let { inferExpression(it)?.asValueType() } ?: BloodType.Unknown
-                result.add(type)
-            }
+        for (argument in arguments) {
+            if (argument.node.elementType !== T.ARGUMENT) continue
+            result.add(expressionChildren(argument).firstOrNull()?.let { inferExpression(it)?.asValueType() } ?: BloodType.Unknown)
         }
+        // Labels together fill one options parameter, never a parameter of their own.
+        if (arguments.any { it.node.elementType === T.NAMED_ARGUMENT }) result.add(BloodType.Unknown)
         // Trailing closures are direct CALL_EXPR children and occupy argument slots.
         for (child in significant(call)) {
             if (child.node.elementType === T.CLOSURE) result.add(BloodType.Unknown)
@@ -698,9 +718,8 @@ internal class BloodExpressionInference(private val session: BloodSemanticSessio
         val offset = ref.textRange.startOffset
         val local = session.model.resolveLocal(name, offset)
         if (local != null) return receiverForLocal(local.element)
-        val top = BloodLookup.sameNamespaceLookup(name, offset, session.file, session.model, session.snapshot)
-        if (top != null) return receiverForTopLevel(top)
-        return null
+        return BloodLookup.resolvePath(listOf(name), offset, session.file, session.model, session.snapshot)
+            ?.let { receiverForTopLevel(it) }
     }
 
     // ------------------------------------------------------------------
@@ -790,24 +809,12 @@ internal class BloodExpressionInference(private val session: BloodSemanticSessio
                 if (local != null) {
                     receiver = receiverForLocal(local.element)
                 } else {
-                    val top = BloodLookup.sameNamespaceLookup(name, offset, session.file, session.model, session.snapshot)
-                    if (top != null) {
-                        receiver = receiverForTopLevel(top)
+                    val names = segments.map { it.name }.takeWhile { it != null }.filterNotNull()
+                    val head = BloodLookup.resolveHead(names, offset, session.file, session.model, session.snapshot)
+                    if (head != null) {
+                        receiver = receiverForTopLevel(head.decl)
+                        nextIndex = head.consumed
                     } else {
-                        // Qualified namespace path: longest prefix naming a top-level declaration.
-                        if (segments.size >= 2) {
-                            for (k in segments.size - 1 downTo 1) {
-                                if (segments.subList(0, k + 1).any { it.name == null }) continue
-                                val qualified = segments.subList(0, k + 1).joinToString(".") { it.name!! }
-                                val candidates = BloodLookup.topLevelByQualified(
-                                    qualified, session.file, session.model, session.snapshot,
-                                ).filter { it.ownerSegments.isEmpty() }
-                                val decl = BloodLookup.pickQualified(candidates, session.file) ?: continue
-                                receiver = receiverForTopLevel(decl)
-                                nextIndex = k + 1
-                                break
-                            }
-                        }
                         if (receiver == null && name == "std") {
                             for (k in segments.size - 1 downTo 1) {
                                 val segName = segments[k].name ?: continue
@@ -842,8 +849,7 @@ internal class BloodExpressionInference(private val session: BloodSemanticSessio
     ): BloodReceiver? {
         val seg = segments[index]
         if (seg.index != null) {
-            val tuple = receiver.asValueType() as? BloodType.Tuple ?: return null
-            val element = tuple.elements.getOrNull(seg.index) ?: return null
+            val element = tupleElement(receiver, seg.index) ?: return null
             return BloodReceiver.Value(element)
         }
         val name = seg.name ?: return null
@@ -872,7 +878,7 @@ internal class BloodExpressionInference(private val session: BloodSemanticSessio
         if (literal == null) return head
         val fieldTypes = inferStructLiteralFields(literal)
         return when (head) {
-            is BloodReceiver.TypeQualifier -> when (val type = head.type) {
+            is BloodReceiver.TypeQualifier -> when (val type = members.normalizeAliasType(head.type)) {
                 is BloodType.Resolved -> {
                     val decl = type.decl
                     val genericNames = BloodTypeSyntax.typeParamNamesOf(decl)
@@ -1024,10 +1030,7 @@ internal class BloodExpressionInference(private val session: BloodSemanticSessio
         if (last < 0) return null
         val lastEl = items[last]
         val t = lastEl.node.elementType
-        if (t === T.LBRACE || t === T.LET_DECL || t === T.RETURN_EXPR || t === T.BREAK_EXPR ||
-            t === T.CONTINUE_EXPR || t === T.FAIL_EXPR || t === T.ASSERT_EXPR ||
-            t === T.DEFER_EXPR || t === T.ERRDEFER_EXPR
-        ) return null
+        if (t === T.LBRACE || t === T.LET_DECL || t === T.ASSERT_EXPR || t === T.DEFER_EXPR || t === T.ERRDEFER_EXPR) return null
         if (!isExpressionNode(lastEl)) return null
         return inferExpression(lastEl)
     }
@@ -1035,7 +1038,10 @@ internal class BloodExpressionInference(private val session: BloodSemanticSessio
     private fun inferLoopBreakResult(loopNode: PsiElement): BloodReceiver? {
         val breaks = ArrayList<PsiElement>()
         collectBreaks(loopNode, loopNode, breaks)
-        if (breaks.isEmpty()) return null
+        if (breaks.isEmpty()) {
+            // A `loop` ends only by `break`; other loops run to the end of their input.
+            return if (loopNode.node.elementType === T.LOOP_EXPR) BloodReceiver.Value(BloodType.Never) else null
+        }
         val types = ArrayList<BloodType>()
         for (b in breaks) {
             val value = expressionChildren(b).firstOrNull()
@@ -1076,8 +1082,7 @@ internal class BloodExpressionInference(private val session: BloodSemanticSessio
         if (arms.isEmpty()) return null
         val armTypes = ArrayList<BloodType>()
         for (arm in arms) {
-            val body = matchArmBody(arm) ?: return null
-            val armType = inferExpression(body)?.asValueType()
+            val armType = armResultType(arm)
             if (armType == null || armType == BloodType.Unknown) return null
             armTypes.add(armType)
         }
@@ -1094,8 +1099,7 @@ internal class BloodExpressionInference(private val session: BloodSemanticSessio
         val types = ArrayList<BloodType>()
         types.add(bodyType)
         for (arm in arms) {
-            val body = matchArmBody(arm) ?: return null
-            types.add(inferExpression(body)?.asValueType() ?: return null)
+            types.add(armResultType(arm) ?: return null)
         }
         val unified = members.unifyResultTypes(types) ?: return null
         return BloodReceiver.Value(unified)
@@ -1110,11 +1114,17 @@ internal class BloodExpressionInference(private val session: BloodSemanticSessio
         val types = ArrayList<BloodType>()
         types.add(leftType)
         for (arm in arms) {
-            val body = matchArmBody(arm) ?: return null
-            types.add(inferExpression(body)?.asValueType() ?: return null)
+            types.add(armResultType(arm) ?: return null)
         }
         val unified = members.unifyResultTypes(types) ?: return null
         return BloodReceiver.Value(unified)
+    }
+
+    private fun armResultType(arm: PsiElement): BloodType? {
+        // `_ => ?` passes the failure on.
+        val body = significant(arm).dropWhile { it.node.elementType !== T.FAT_ARROW }.drop(1)
+        if (body.firstOrNull { it.textLength > 0 }?.text == "?") return BloodType.Never
+        return matchArmBody(arm)?.let { inferExpression(it)?.asValueType() }
     }
 
     private fun matchArmBody(arm: PsiElement): PsiElement? {
@@ -1153,47 +1163,78 @@ internal class BloodExpressionInference(private val session: BloodSemanticSessio
     }
 
     private fun binderType(binder: PsiElement): BloodType? {
-        var current: PsiElement? = binder.parent
-        while (current != null && current !is PsiFile) {
-            when (current.node?.elementType) {
-                T.LET_DECL -> return letBinderType(binder, current)
-                T.FOR_EXPR -> return forBinderType(binder, current)
-                T.LOOP_EXPR -> return loopBinderType(binder, current)
-                T.CLOSURE -> return closureBinderType(binder, current)
-                T.MATCH_ARM -> return matchArmBinderType(binder, current)
-                T.CATCH_ARM -> return catchArmBinderType(binder, current)
-                T.IS_EXPR -> return isPatternBinderType(binder, current)
-                T.PARAM -> return destructuringParamBinderType(binder, current)
-                T.PATTERN -> return null
-                else -> {}
-            }
-            current = current.parent
+        val container = patternContainerOf(binder) ?: return null
+        return when (container.node.elementType) {
+            T.LOOP_EXPR -> loopBinderType(binder, container)
+            T.CLOSURE -> closureBinderType(binder, container)
+            else -> patternTyping(container)?.binderTypes(binder)?.let { members.unifyResultTypes(it) }
         }
-        return null
     }
 
-    private fun letBinderType(binder: PsiElement, letNode: PsiElement): BloodType? {
-        val items = significant(letNode)
-        val eq = items.indexOfFirst { it.node.elementType === T.EQ && it.firstChild == null }
-        if (eq < 0) return null
-        val patternItems = items.subList(1, eq)
-        // Explicit annotation: top-level `: Type` after the pattern, before EQ.
-        val colon = topLevelColon(patternItems)
-        val explicitType: BloodType? = if (colon >= 0) {
-            parseLocalType(patternItems, colon + 1, patternItems.size, letNode)
-        } else {
+    /** The construct whose pattern (or binder list) directly holds [element], if any. */
+    private fun patternContainerOf(element: PsiElement): PsiElement? {
+        var container = element.parent
+        while (container != null && container.node?.elementType === T.PATTERN) container = container.parent
+        val type = container?.node?.elementType
+        return container.takeIf { type in PATTERN_CONTAINERS || type === T.LOOP_EXPR || type === T.CLOSURE }
+    }
+
+    private fun patternTyping(container: PsiElement): BloodPatternTyping? = patterns.get(container) {
+        val items = patternItems(container)
+        if (items.isEmpty()) {
             null
+        } else {
+            BloodPatternTyping.Walker(items, members, BloodPatternTyping()).walk(matchedTypes(container))
         }
-        val rhsType = expressionAfterEq(letNode)?.let { inferExpression(it)?.asValueType() }
-        val binderIdx = patternItems.indexOfFirst { it === binder }
-        val isSimple = binderIdx == 0 &&
-            (patternItems.size == 1 || patternItems.getOrNull(1)?.node?.elementType === T.COLON)
-        if (isSimple) {
-            return explicitType ?: rhsType
+    }
+
+    /** The items of [container] that spell its pattern, without annotation, guard or value. */
+    private fun patternItems(container: PsiElement): List<PsiElement> {
+        val items = significant(container)
+        return when (container.node.elementType) {
+            T.MATCH_ARM, T.CATCH_ARM -> items.takeWhile {
+                it.node.elementType !== T.FAT_ARROW && !(it.node.elementType === T.KEYWORD && it.text == "if")
+            }
+            T.IS_EXPR -> items.drop(indexOfWord(items, "is").takeIf { it >= 0 }?.plus(1) ?: items.size)
+            T.LET_DECL -> beforeColon(items.takeWhile { it.node.elementType !== T.EQ })
+            T.PARAM -> beforeColon(items)
+            T.FOR_EXPR -> beforeColon(items.take(indexOfWord(items, "in").coerceAtLeast(0)))
+            else -> emptyList()
         }
-        val expected = explicitType ?: rhsType
-        if (expected == null) return null
-        return members.patternBinderType(expected, patternItems, binder)
+    }
+
+    private fun beforeColon(items: List<PsiElement>): List<PsiElement> {
+        val colon = topLevelColon(items)
+        return if (colon >= 0) items.subList(0, colon) else items
+    }
+
+    private fun indexOfWord(items: List<PsiElement>, word: String): Int =
+        items.indexOfFirst { it.node.elementType === T.CONTEXTUAL_KEYWORD && it.text.trim() == word }
+
+    /** The types the pattern of [container] is matched against. */
+    private fun matchedTypes(container: PsiElement): List<BloodType> {
+        val items = significant(container)
+        return when (container.node.elementType) {
+            T.MATCH_ARM -> listOfNotNull(container.parent?.let { matchScrutineeOf(it) }?.let { inferExpression(it)?.asValueType() })
+            T.CATCH_ARM -> container.parent?.let { tryFailureTypesForCatch(it) }.orEmpty()
+            T.IS_EXPR -> listOfNotNull(expressionChildren(container).firstOrNull()?.let { inferExpression(it)?.asValueType() })
+            T.LET_DECL -> listOfNotNull(
+                annotationType(items.takeWhile { it.node.elementType !== T.EQ }, container)
+                    ?: expressionAfterEq(container)?.let { inferExpression(it)?.asValueType() },
+            )
+            T.PARAM -> listOfNotNull(annotationType(items, container))
+            T.FOR_EXPR -> listOfNotNull(
+                annotationType(items.take(indexOfWord(items, "in").coerceAtLeast(0)), container)
+                    ?: elementTypeOf(iterableTypeOfFor(container)),
+            )
+            else -> emptyList()
+        }
+    }
+
+    /** The type after the top-level `:` of [items], if one is written. */
+    private fun annotationType(items: List<PsiElement>, container: PsiElement): BloodType? {
+        val colon = topLevelColon(items)
+        return if (colon >= 0) parseLocalType(items, colon + 1, items.size, container) else null
     }
 
     private fun expressionAfterEq(letNode: PsiElement): PsiElement? {
@@ -1208,16 +1249,6 @@ internal class BloodExpressionInference(private val session: BloodSemanticSessio
             if (isExpressionNode(el)) return el
         }
         return null
-    }
-
-    private fun simpleLetAnnotation(letNode: PsiElement): BloodType? {
-        val items = significant(letNode)
-        val eq = items.indexOfFirst { it.node.elementType === T.EQ && it.firstChild == null }
-        if (eq < 0 || items.size < 4) return null
-        // let <binder> : <Type> = ...
-        if (items[1].node.elementType !== T.BINDER) return null
-        if (items[2].node.elementType !== T.COLON) return null
-        return parseLocalType(items, 3, eq, letNode)
     }
 
     private fun parseLocalType(items: List<PsiElement>, start: Int, end: Int, container: PsiElement): BloodType? {
@@ -1248,47 +1279,14 @@ internal class BloodExpressionInference(private val session: BloodSemanticSessio
         return -1
     }
 
-    private fun destructuringParamBinderType(binder: PsiElement, param: PsiElement): BloodType? {
-        val items = significant(param)
-        val colon = topLevelColon(items)
-        if (colon < 0) return null
-        val patternType = parseLocalType(items, colon + 1, items.size, param) ?: return null
-        val patternItems = items.subList(0, colon)
-        return members.patternBinderType(patternType, patternItems, binder)
+    private fun iterableOfFor(forNode: PsiElement): PsiElement? {
+        val items = significant(forNode)
+        val inIdx = indexOfWord(items, "in")
+        return if (inIdx < 0) null else items.drop(inIdx + 1).firstOrNull { isExpressionNode(it) }
     }
 
-    private fun forBinderType(binder: PsiElement, forNode: PsiElement): BloodType? {
-        val items = significant(forNode)
-        val inIdx = items.indexOfFirst {
-            it.node.elementType === T.CONTEXTUAL_KEYWORD && it.text.trim() == "in"
-        }
-        if (inIdx < 0) return null
-        val binderIdx = items.indexOfFirst { it === binder }
-        if (binderIdx < 0) return null
-        val colon = topLevelColon(items.subList(0, inIdx))
-        if (colon > 0) {
-            val explicit = parseLocalType(items, colon + 1, inIdx, forNode)
-            if (explicit != null) {
-                val patternItems = items.subList(1, colon)
-                return if (binderIdx == 1 && patternItems.size == 1) explicit
-                else members.patternBinderType(explicit, patternItems, binder)
-            }
-        }
-        val iterableExpr = items.subList(inIdx + 1, items.size).firstOrNull { isExpressionNode(it) } ?: return null
-        val iterType = inferExpression(iterableExpr)?.asValueType()
-        val elementType = elementTypeOf(iterType) ?: return null
-        val patternItems = items.subList(1, inIdx)
-        if (patternItems.size == 1 && patternItems[0] === binder) return elementType
-        return members.patternBinderType(elementType, patternItems, binder)
-    }
-
-    private fun iterableTypeOfFor(forNode: PsiElement): BloodType? {
-        val items = significant(forNode)
-        val inIdx = items.indexOfFirst { it.node.elementType === T.CONTEXTUAL_KEYWORD && it.text.trim() == "in" }
-        if (inIdx < 0) return null
-        val iterableExpr = items.subList(inIdx + 1, items.size).firstOrNull { isExpressionNode(it) } ?: return null
-        return inferExpression(iterableExpr)?.asValueType()
-    }
+    private fun iterableTypeOfFor(forNode: PsiElement): BloodType? =
+        iterableOfFor(forNode)?.let { inferExpression(it)?.asValueType() }
 
     private fun loopBinderType(binder: PsiElement, loopNode: PsiElement): BloodType? {
         val items = significant(loopNode)
@@ -1333,106 +1331,18 @@ internal class BloodExpressionInference(private val session: BloodSemanticSessio
         return null
     }
 
-    private fun matchScrutineeType(arm: PsiElement): BloodType? {
-        val matchNode = arm.parent
-        if (matchNode == null || matchNode.node?.elementType !== T.MATCH_EXPR) return null
-        return matchScrutineeTypeOf(matchNode)
+    private fun matchScrutineeOf(matchNode: PsiElement): PsiElement? {
+        if (matchNode.node?.elementType !== T.MATCH_EXPR) return null
+        return significant(matchNode).takeWhile { it.node.elementType !== T.LBRACE }.firstOrNull { isExpressionNode(it) }
     }
 
-    private fun matchScrutineeTypeOf(matchNode: PsiElement): BloodType? {
-        val items = significant(matchNode)
-        for (i in 1 until items.size) {
-            val el = items[i]
-            if (el.node.elementType === T.LBRACE) return null
-            if (isExpressionNode(el)) return inferExpression(el)?.asValueType()
-        }
-        return null
-    }
-
-    private fun matchArmPatternItems(arm: PsiElement): List<PsiElement> {
-        val items = significant(arm)
-        val arrow = items.indexOfFirst { it.node.elementType === T.FAT_ARROW }
-        return if (arrow >= 0) items.subList(0, arrow) else items
-    }
-
-    private fun matchArmBinderType(binder: PsiElement, arm: PsiElement): BloodType? {
-        val scrutinee = matchScrutineeType(arm) ?: return null
-        return members.patternBinderType(scrutinee, matchArmPatternItems(arm), binder)
-    }
-
-    private fun isPatternBinderType(binder: PsiElement, isExpr: PsiElement): BloodType? {
-        val items = significant(isExpr)
-        val isIdx = items.indexOfFirst { it.node.elementType === T.CONTEXTUAL_KEYWORD && it.text.trim() == "is" }
-        if (isIdx <= 0) return null
-        val left = items.subList(0, isIdx).lastOrNull { isExpressionNode(it) } ?: return null
-        val scrutinee = inferExpression(left)?.asValueType() ?: return null
-        val patternItems = items.subList(isIdx + 1, items.size)
-        return members.patternBinderType(scrutinee, patternItems, binder)
-    }
-
-    private fun catchArmBinderType(binder: PsiElement, arm: PsiElement): BloodType? {
-        val catchNode = arm.parent ?: return null
-        val catchType = catchNode.node?.elementType
-        if (catchType !== T.TRY_EXPR && catchType !== T.CATCH_EXPR) return null
-        val failureTypes = tryFailureTypesForCatch(catchNode)
-        if (failureTypes.isEmpty()) return null
-        val patternItems = matchArmPatternItems(arm)
-        val binderIdx = patternItems.indexOfFirst { it === binder }
-        if (binderIdx < 0) return null
-        val leadingDot = patternItems.firstOrNull()?.node?.elementType === T.DOT
-        val names = ArrayList<String>()
-        for (el in patternItems) {
-            if (el.node.elementType === T.REFERENCE_EXPR) names.add(T.semanticName(el.text))
-        }
-        if (names.isEmpty()) return null
-        val results = ArrayList<BloodType>()
-        for (type in failureTypes) {
-            val normalized = members.normalizeAliasType(type)
-            if (!patternMatchesFailureType(normalized, names, leadingDot)) continue
-            val bound = members.patternBinderType(type, patternItems, binder) ?: continue
-            results.add(bound)
-        }
-        if (results.isEmpty()) return null
-        return members.unifyResultTypes(results)
-    }
-
-    private fun patternMatchesFailureType(
-        normalized: BloodType,
-        names: List<String>,
-        leadingDot: Boolean,
-    ): Boolean {
-        if (names.isEmpty()) return false
-        return when (normalized) {
-            is BloodType.Resolved -> {
-                val decl = normalized.decl
-                val declName = decl.semanticName ?: return false
-                when (decl.kind) {
-                    T.STRUCT_DECL -> !leadingDot && names.lastOrNull() == declName
-                    T.ENUM_DECL -> {
-                        if (leadingDot) true
-                        else names.size >= 2 && names[names.size - 2] == declName
-                    }
-                    else -> false
-                }
-            }
-            is BloodType.Builtin -> when (normalized.name) {
-                "Option", "Result" -> leadingDot || normalized.name in names
-                else -> false
-            }
-            else -> false
-        }
-    }
-
-    private fun elementTypeOf(type: BloodType?): BloodType? = when (type) {
-        null -> null
-        is BloodType.Slice -> type.element
-        is BloodType.Array -> type.element
-        is BloodType.Tuple -> type.elements.firstOrNull()
-        is BloodType.Builtin -> when (type.name) {
-            "Vec", "Set", "buf", "Shared", "Mutex", "Atomic", "Range" -> type.args.getOrNull(0)
-            "Map", "OrderedMap" -> type.args.takeIf { it.size >= 2 }?.let { BloodType.Tuple(listOf(it[0], it[1])) }
-            "Option", "Box" -> type.args.getOrNull(0)
-            "str", "String", "Substring" -> BloodType.Builtin("char")
+    /** The item type a `for` over [type] binds. */
+    private fun elementTypeOf(type: BloodType?): BloodType? = when (val source = type?.let { members.normalizeAliasType(it) }) {
+        is BloodType.Slice -> source.element
+        is BloodType.Array -> source.element
+        is BloodType.Builtin -> when (source.name) {
+            "Vec", "Range" -> source.args.firstOrNull()
+            "Chars" -> BloodType.Builtin("char")
             else -> null
         }
         else -> null
@@ -1443,8 +1353,7 @@ internal class BloodExpressionInference(private val session: BloodSemanticSessio
     // ------------------------------------------------------------------
 
     private fun expectedTypesForElement(element: PsiElement): List<BloodType> {
-        val pattern = patternExpectedTypes(element)
-        if (pattern != null) return pattern
+        patternContainerOf(element)?.let { patternTyping(it) }?.matchedTypes(element)?.let { return it }
         val anchor = expectedAnchor(element)
         return expectedTypesForAnchor(anchor)
     }
@@ -1494,12 +1403,7 @@ internal class BloodExpressionInference(private val session: BloodSemanticSessio
     }
 
     private fun expectedTypesForAnchor(anchor: PsiElement): List<BloodType> {
-        if (!expectedVisiting.add(anchor)) return emptyList()
-        try {
-            return computeExpectedTypesForAnchor(anchor)
-        } finally {
-            expectedVisiting.remove(anchor)
-        }
+        return expectations.get(anchor) { computeExpectedTypesForAnchor(anchor) }
     }
 
     private fun computeExpectedTypesForAnchor(anchor: PsiElement): List<BloodType> {
@@ -1527,6 +1431,33 @@ internal class BloodExpressionInference(private val session: BloodSemanticSessio
                 val expected = expectedCallArgumentType(anchor, parent)
                 if (expected != null) listOf(expected) else emptyList()
             }
+            T.BINARY_EXPR -> expectedOperandType(parent, anchor)
+            T.LIST_EXPR, T.COMPREHENSION_EXPR ->
+                if (anchor === expressionChildren(parent).firstOrNull() || parentType === T.LIST_EXPR) {
+                    expectedTypesForAnchor(parent).mapNotNull { collectionElementType(it) }
+                } else {
+                    emptyList()
+                }
+            T.TUPLE_EXPR -> {
+                val index = expressionChildren(parent).indexOfFirst { it === anchor }
+                expectedTypesForAnchor(parent).mapNotNull { tupleElement(BloodReceiver.Value(it), index) }
+            }
+            T.CONST_DECL, T.FIELD_DECL -> listOfNotNull(declaredTypeOfDefault(parent, anchor))
+            T.PARAM_LIST -> listOfNotNull(declaredTypeOfParameterDefault(parent, anchor))
+            T.CLOSURE -> expectedTypesForAnchor(parent).mapNotNull {
+                (members.normalizeAliasType(it) as? BloodType.Function)?.ret
+            }
+            T.CALL_EXPR -> if (anchor.node.elementType === T.CLOSURE) {
+                listOfNotNull(expectedTrailingClosureType(anchor, parent))
+            } else {
+                emptyList()
+            }
+            T.FN_DECL, T.OP_DECL ->
+                if (anchor.node.elementType === T.BLOCK) listOfNotNull(callableReturnType(parent)) else emptyList()
+            T.TRY_EXPR, T.PROVIDE_EXPR, T.SCOPE_EXPR ->
+                if (anchor.node.elementType === T.BLOCK) expectedTypesForAnchor(parent) else emptyList()
+            T.CATCH_EXPR ->
+                if (expressionChildren(parent).firstOrNull() === anchor) expectedTypesForAnchor(parent) else emptyList()
             T.ASSIGN_EXPR -> {
                 val exprs = expressionChildren(parent)
                 if (exprs.size >= 2 && anchor === exprs.last()) {
@@ -1542,31 +1473,18 @@ internal class BloodExpressionInference(private val session: BloodSemanticSessio
             }
             T.LET_DECL -> {
                 if (expressionAfterEq(parent) === anchor) {
-                    val annotation = simpleLetAnnotation(parent)
-                    if (annotation != null) listOf(annotation) else emptyList()
+                    val pattern = significant(parent).takeWhile { it.node.elementType !== T.EQ }
+                    listOfNotNull(annotationType(pattern, parent))
                 } else {
                     emptyList()
                 }
             }
             T.BLOCK -> {
-                if (isTailExpressionOfBlock(parent, anchor)) {
-                    when (parent.parent?.node?.elementType) {
-                        T.FN_DECL, T.OP_DECL -> {
-                            val callable = parent.parent
-                            listOfNotNull(callableReturnType(callable))
-                        }
-                        T.IF_EXPR -> expectedTypesForAnchor(parent.parent)
-                        T.LET_DECL, T.ASSIGN_EXPR, T.RETURN_EXPR, T.FAIL_EXPR,
-                        T.ARGUMENT, T.NAMED_ARGUMENT, T.STRUCT_LITERAL -> expectedTypesForAnchor(parent)
-                        else -> emptyList()
-                    }
-                } else {
-                    emptyList()
-                }
+                if (isTailExpressionOfBlock(parent, anchor)) expectedTypesForAnchor(parent) else emptyList()
             }
             T.IF_EXPR -> {
-                val elseNode = ifElseExpression(parent)
-                if (elseNode != null && elseNode === anchor) expectedTypesForAnchor(parent) else emptyList()
+                val isBranch = anchor.node.elementType === T.BLOCK || ifElseExpression(parent) === anchor
+                if (isBranch) expectedTypesForAnchor(parent) else emptyList()
             }
             T.MATCH_ARM -> {
                 if (isAfterFatArrow(parent, anchor)) {
@@ -1585,21 +1503,51 @@ internal class BloodExpressionInference(private val session: BloodSemanticSessio
                     emptyList()
                 }
             }
-            else -> {
-                // A block/if/match/try expression used directly as a value in a
-                // context that expects a type (let annotation, call arg, ...).
-                if (parentType === T.LET_DECL || parentType === T.CALL_EXPR ||
-                    parentType === T.ARGUMENT || parentType === T.NAMED_ARGUMENT ||
-                    parentType === T.STRUCT_LITERAL || parentType === T.ASSIGN_EXPR ||
-                    parentType === T.RETURN_EXPR || parentType === T.FAIL_EXPR
-                ) {
-                    // These were handled above for direct expression children.
-                    emptyList()
-                } else {
-                    emptyList()
-                }
-            }
+            else -> emptyList()
         }
+    }
+
+    /** The left operand of a comparison types the right one; the right of `??` replaces the unwrapped left. */
+    private fun expectedOperandType(binary: PsiElement, anchor: PsiElement): List<BloodType> {
+        val operands = expressionChildren(binary)
+        if (operands.size < 2 || operands.last() !== anchor) return emptyList()
+        val left = inferExpression(operands.first())?.asValueType()
+        return when (operatorText(binary)) {
+            "==", "!=", "<", "<=", ">", ">=" -> listOfNotNull(left)
+            "??" -> left?.let { unwrapOptionOrResult(it) }?.let { listOf(it) } ?: expectedTypesForAnchor(binary)
+            else -> emptyList()
+        }
+    }
+
+    private fun collectionElementType(type: BloodType): BloodType? = when (val collection = members.normalizeAliasType(type)) {
+        is BloodType.Slice -> collection.element
+        is BloodType.Array -> collection.element
+        is BloodType.Builtin -> if (collection.name == "Vec" || collection.name == "Set") collection.args.firstOrNull() else null
+        else -> null
+    }
+
+    /** The written type of a `const` or field whose value or default is [value]. */
+    private fun declaredTypeOfDefault(declaration: PsiElement, value: PsiElement): BloodType? {
+        val items = significant(declaration)
+        val eq = items.indexOfFirst { it.node.elementType === T.EQ }
+        if (eq < 0 || items.indexOfFirst { it === value } < eq) return null
+        return annotationType(items.take(eq), declaration)
+    }
+
+    /** Defaults are siblings of their `PARAM` in the parameter list. */
+    private fun declaredTypeOfParameterDefault(list: PsiElement, value: PsiElement): BloodType? {
+        val items = significant(list)
+        val index = items.indexOfFirst { it === value }
+        if (index < 2 || items[index - 1].node.elementType !== T.EQ) return null
+        val param = items[index - 2]
+        return if (param.node.elementType === T.PARAM) paramBinderType(param) else null
+    }
+
+    private fun expectedTrailingClosureType(closure: PsiElement, call: PsiElement): BloodType? {
+        val callee = calleeExpressionOfCall(call)?.let { inferExpression(it) } ?: return null
+        val closures = significant(call).filter { it.node.elementType === T.CLOSURE }
+        val index = inferCallArgumentTypes(call).size - closures.size + closures.indexOfFirst { it === closure }
+        return members.expectedArgumentType(callee, index)
     }
 
     private fun enclosingCallable(element: PsiElement): PsiElement? {
@@ -1671,33 +1619,11 @@ internal class BloodExpressionInference(private val session: BloodSemanticSessio
 
     private fun fieldTypeForOwner(owner: BloodReceiver, label: String): BloodType? {
         return when (owner) {
-            is BloodReceiver.TypeQualifier -> when (val type = owner.type) {
-                is BloodType.Resolved -> if (type.decl.kind === T.STRUCT_DECL) {
-                    members.resolveMember(BloodReceiver.Value(type), label, session.file, session.model, false)
-                        ?.receiver?.asValueType()
-                } else null
-                else -> null
-            }
-            is BloodReceiver.Value -> when (val type = owner.type) {
-                is BloodType.Resolved -> if (type.decl.kind === T.STRUCT_DECL) {
-                    members.resolveMember(BloodReceiver.Value(type), label, session.file, session.model, false)
-                        ?.receiver?.asValueType()
-                } else null
-                else -> null
-            }
-            is BloodReceiver.Constructor -> constructorFieldType(owner.info, label)
+            is BloodReceiver.TypeQualifier -> members.structFieldType(owner.type, label)
+            is BloodReceiver.Value -> members.structFieldType(owner.type, label)
+            is BloodReceiver.Constructor -> members.substituteConstructorField(owner.info, owner.info.namedFieldTypes[label])
             else -> null
         }
-    }
-
-    private fun constructorFieldType(info: BloodConstructorInfo, label: String): BloodType? {
-        val raw = info.namedFieldTypes[label] ?: return null
-        if (info.genericParamNames.isNotEmpty() && info.qualifierArgs.size == info.genericParamNames.size) {
-            val env = HashMap<String, BloodType>()
-            for (i in info.genericParamNames.indices) env[info.genericParamNames[i]] = info.qualifierArgs[i]
-            return raw.substitute(env)
-        }
-        return raw
     }
 
     private fun expectedCallArgumentType(anchor: PsiElement, argNode: PsiElement): BloodType? {
@@ -1707,16 +1633,12 @@ internal class BloodExpressionInference(private val session: BloodSemanticSessio
         if (call.node?.elementType !== T.CALL_EXPR) return null
         val calleeExpr = calleeExpressionOfCall(call) ?: return null
         val callee = inferExpression(calleeExpr) ?: return null
-        val argChildren = significant(argList).filter {
-            it.node.elementType === T.ARGUMENT || it.node.elementType === T.NAMED_ARGUMENT
-        }
-        val argIndex = argChildren.indexOfFirst { it === argNode }
-        if (argIndex < 0) return null
+        val positional = significant(argList).filter { it.node.elementType === T.ARGUMENT }
         if (argNode.node.elementType === T.NAMED_ARGUMENT) {
-            val label = namedArgumentLabel(argNode)
-            if (label != null) members.expectedNamedArgumentType(callee, label)?.let { return it }
+            val label = namedArgumentLabel(argNode) ?: return null
+            return members.expectedLabelledArgumentType(callee, label, positional.size)
         }
-        return members.expectedArgumentType(callee, argIndex)
+        return members.expectedArgumentType(callee, positional.indexOfFirst { it === argNode })
     }
 
     private fun namedArgumentLabel(arg: PsiElement): String? {
@@ -1724,121 +1646,6 @@ internal class BloodExpressionInference(private val session: BloodSemanticSessio
             val t = el.node.elementType
             if (t === T.IDENTIFIER && el.firstChild == null) return T.semanticName(el.text)
             if (t === T.COLON || t === T.EQ) break
-        }
-        return null
-    }
-
-    // ------------------------------------------------------------------
-    // Pattern expected types
-    // ------------------------------------------------------------------
-
-    private fun patternExpectedTypes(element: PsiElement): List<BloodType>? {
-        var current: PsiElement? = element
-        var guard = 0
-        while (current != null && current !is PsiFile && guard++ < 64) {
-            val parent = current.parent ?: break
-            val pt = parent.node?.elementType
-            if (pt != null && pt in PATTERN_CONTAINERS) {
-                if (isInPatternPart(parent, current)) return patternExpectedFor(parent)
-                return null
-            }
-            if (current.node?.elementType in EXPRESSION_NODE_TYPES) return null
-            current = parent
-        }
-        return null
-    }
-
-    private fun isInPatternPart(container: PsiElement, element: PsiElement): Boolean {
-        val offset = element.textRange.startOffset
-        return when (container.node?.elementType) {
-            T.MATCH_ARM, T.CATCH_ARM -> {
-                val arrow = significant(container).firstOrNull { it.node.elementType === T.FAT_ARROW }
-                arrow == null || offset < arrow.textRange.startOffset
-            }
-            T.IS_EXPR -> {
-                val isKw = significant(container).firstOrNull {
-                    it.node.elementType === T.CONTEXTUAL_KEYWORD && it.text.trim() == "is"
-                }
-                isKw != null && offset > isKw.textRange.startOffset
-            }
-            T.LET_DECL -> {
-                val eq = significant(container).firstOrNull { it.node.elementType === T.EQ }
-                eq == null || offset < eq.textRange.startOffset
-            }
-            T.PARAM -> {
-                val items = significant(container)
-                val colon = topLevelColon(items)
-                colon < 0 || offset < items[colon].textRange.startOffset
-            }
-            T.FOR_EXPR -> {
-                val inKw = significant(container).firstOrNull {
-                    it.node.elementType === T.CONTEXTUAL_KEYWORD && it.text.trim() == "in"
-                }
-                inKw == null || offset < inKw.textRange.startOffset
-            }
-            T.PATTERN -> true
-            else -> false
-        }
-    }
-
-    private fun patternExpectedFor(container: PsiElement): List<BloodType> {
-        val type = container.node?.elementType ?: return emptyList()
-        return when (type) {
-            T.MATCH_ARM -> {
-                val match = container.parent
-                if (match != null && match.node?.elementType === T.MATCH_EXPR) {
-                    listOfNotNull(matchScrutineeTypeOf(match))
-                } else emptyList()
-            }
-            T.CATCH_ARM -> {
-                val catchNode = container.parent ?: return emptyList()
-                tryFailureTypesForCatch(catchNode)
-            }
-            T.IS_EXPR -> {
-                val items = significant(container)
-                val isIdx = items.indexOfFirst {
-                    it.node.elementType === T.CONTEXTUAL_KEYWORD && it.text.trim() == "is"
-                }
-                if (isIdx <= 0) return emptyList()
-                val left = items.subList(0, isIdx).lastOrNull { isExpressionNode(it) } ?: return emptyList()
-                listOfNotNull(inferExpression(left)?.asValueType())
-            }
-            T.LET_DECL -> listOfNotNull(letRhsTypeOf(container))
-            T.PARAM -> {
-                val items = significant(container)
-                val colon = topLevelColon(items)
-                if (colon < 0) return emptyList()
-                listOfNotNull(parseLocalType(items, colon + 1, items.size, container))
-            }
-            T.FOR_EXPR -> {
-                val iter = iterableTypeOfFor(container) ?: return emptyList()
-                listOfNotNull(elementTypeOf(iter))
-            }
-            T.PATTERN -> {
-                val isExpr = enclosingAncestor(container, T.IS_EXPR) ?: return emptyList()
-                patternExpectedFor(isExpr)
-            }
-            else -> emptyList()
-        }
-    }
-
-    private fun letRhsTypeOf(letNode: PsiElement): BloodType? =
-        expressionAfterEq(letNode)?.let { inferExpression(it)?.asValueType() }
-
-    private fun patternNameBefore(container: PsiElement, anchor: PsiElement): String? {
-        var name: String? = null
-        for (el in significant(container)) {
-            if (el.textRange.startOffset >= anchor.textRange.startOffset) break
-            if (el.node.elementType === T.REFERENCE_EXPR) name = T.semanticName(el.text)
-        }
-        return name
-    }
-
-    private fun enclosingAncestor(element: PsiElement, type: IElementType): PsiElement? {
-        var current: PsiElement? = element.parent
-        while (current != null && current !is PsiFile) {
-            if (current.node?.elementType === type) return current
-            current = current.parent
         }
         return null
     }
@@ -1876,8 +1683,10 @@ internal class BloodExpressionInference(private val session: BloodSemanticSessio
     // ------------------------------------------------------------------
 
     private fun tryFailureTypesForCatch(catchNode: PsiElement): List<BloodType> {
-        catchFailureCache[catchNode]?.let { return it }
-        catchFailureCache[catchNode] = emptyList()
+        return failures.get(catchNode) { computeFailureTypes(catchNode) }
+    }
+
+    private fun computeFailureTypes(catchNode: PsiElement): List<BloodType> {
         val result = ArrayList<BloodType>()
         val items = significant(catchNode)
         val catchType = catchNode.node?.elementType
@@ -1888,11 +1697,7 @@ internal class BloodExpressionInference(private val session: BloodSemanticSessio
             val left = items.firstOrNull { isExpressionNode(it) } ?: return emptyList()
             collectFailuresInRegion(left, left, catchNode, result)
         }
-        val dedup = LinkedHashMap<String, BloodType>()
-        for (t in result) dedup.putIfAbsent(t.displayName(), t)
-        val finalList = dedup.values.toList()
-        catchFailureCache[catchNode] = finalList
-        return finalList
+        return result.fold(emptyList()) { known, type -> if (type in known) known else known + type }
     }
 
     private fun collectFailuresInRegion(
@@ -2014,8 +1819,7 @@ internal class BloodExpressionInference(private val session: BloodSemanticSessio
 
     private fun implTargetType(impl: PsiElement): BloodType? {
         val file = impl.containingFile as? BloodFile ?: return null
-        val model = BloodFileModel.get(file)
-        val record = parseImpl(impl, file, model) ?: return null
+        val record = parseImpl(impl, file) ?: return null
         val ctx = BloodTypeContext(file, session.snapshot)
         val items = significant(impl)
         val env = record.typeParamNames.associateWith { BloodType.TypeParam(it) }
@@ -2026,18 +1830,8 @@ internal class BloodExpressionInference(private val session: BloodSemanticSessio
     }
 
     private fun companionOwnerType(fn: BloodNamedElementImpl): BloodType? {
-        val owners = fn.ownerSegments
-        if (owners.isEmpty()) return null
         val file = fn.containingFile as? BloodFile ?: return null
-        val model = BloodFileModel.get(file)
-        val namespace = model.namespaceAt(fn.textRange.startOffset)
-        val decl: BloodTopLevelDecl? = if (owners.size == 1) {
-            BloodLookup.sameNamespaceLookup(owners[0], fn.textRange.startOffset, file, model, session.snapshot)
-        } else {
-            val joined = owners.joinToString(".")
-            BloodLookup.qualifiedLookup(joined, file, model, session.snapshot)
-                ?: BloodLookup.qualifiedLookup(BloodLookup.qualify(namespace, joined), file, model, session.snapshot)
-        }
+        val decl = BloodLookup.companionOwner(fn, file, session.snapshot)
         if (decl == null || decl.kind !in T.TYPE_LIKE_KINDS) return null
         val names = BloodTypeSyntax.typeParamNamesOf(decl.element)
         return BloodType.Resolved(decl.element, names.map { BloodType.TypeParam(it) })
@@ -2066,6 +1860,11 @@ internal class BloodExpressionInference(private val session: BloodSemanticSessio
 
     private fun topLevelConstType(constDecl: PsiElement): BloodType? {
         val file = constDecl.containingFile as? BloodFile ?: return null
+        val owner = session.forFile(file).inference
+        return owner.constants.get(constDecl) { owner.computeConstType(constDecl, file) }
+    }
+
+    private fun computeConstType(constDecl: PsiElement, file: BloodFile): BloodType? {
         val ctx = BloodTypeContext(file, session.snapshot)
         val items = significant(constDecl)
         val colon = items.indexOfFirst { it.node.elementType === T.COLON && it.firstChild == null }
@@ -2086,6 +1885,10 @@ internal class BloodExpressionInference(private val session: BloodSemanticSessio
     }
 
     companion object {
+        private val INTEGER_SUFFIXES = listOf("u16", "u32", "u64", "i16", "i32", "i64", "u8", "i8")
+
+        private val INDEXABLE = setOf("Vec", "buf", "Arena")
+
         private val EXPRESSION_NODE_TYPES: Set<IElementType> = setOf(
             T.LITERAL_EXPR, T.PATH_EXPR, T.PAREN_EXPR, T.TUPLE_EXPR, T.LIST_EXPR,
             T.COMPREHENSION_EXPR, T.UNARY_EXPR, T.BINARY_EXPR, T.ASSIGN_EXPR, T.RANGE_EXPR,

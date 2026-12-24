@@ -4,11 +4,14 @@ import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.components.Service
+import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.progress.ProcessCanceledException
+import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.DumbService
 import com.intellij.openapi.project.IndexNotReadyException
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.ProjectRootModificationTracker
+import com.intellij.openapi.roots.ProjectFileIndex
 import com.intellij.openapi.roots.ProjectRootManager
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.VirtualFileManager
@@ -20,7 +23,7 @@ import com.intellij.openapi.vfs.newvfs.events.VFileDeleteEvent
 import com.intellij.openapi.vfs.newvfs.events.VFileEvent
 import com.intellij.openapi.vfs.newvfs.events.VFileMoveEvent
 import com.intellij.openapi.vfs.newvfs.events.VFilePropertyChangeEvent
-import com.intellij.psi.PsiFile
+import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiManager
 import com.intellij.psi.PsiTreeChangeAdapter
 import com.intellij.psi.PsiTreeChangeEvent
@@ -36,7 +39,10 @@ import org.bloodlang.intellij.index.DuplicateDeclarationAnnotation
 import org.bloodlang.intellij.index.DuplicateDeclarationGroup
 import org.bloodlang.intellij.index.VfsWorkspaceFileProvider
 import org.bloodlang.intellij.psi.BloodFile
-import com.intellij.openapi.diagnostic.Logger
+import org.bloodlang.intellij.semantics.BloodFileSemantics
+import org.bloodlang.intellij.semantics.BloodImplRecord
+import org.bloodlang.intellij.semantics.BloodSemanticFileModel
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Project-wide, lazily built and incrementally maintained index of top-level
@@ -51,9 +57,9 @@ import com.intellij.openapi.diagnostic.Logger
  *  * **Dumb / index-not-ready fallback.** When the IDE is in dumb mode, or a
  *    race makes [FileTypeIndex] throw [IndexNotReadyException], the inventory
  *    comes from a [BloodWorkspaceFileProvider]. The production provider walks
- *    project content roots through the VFS, skipping `.blood` stores,
- *    `build`/`out`/`target` output and `generated` directories, respecting
- *    project scope and never touching an index. If such a walk is needed on
+ *    the project content through the VFS and never touches an index. Both
+ *    inventories pass through [BloodWorkspaceFiles.eligibleFiles], so they hold
+ *    the same files. If such a walk is needed on
  *    the EDT it is deferred to a pooled background thread under a read action;
  *    resolution uses the cached snapshot until the scan completes.
  *  * **Cache safety.** An [IndexNotReadyException] is caught before any
@@ -64,9 +70,11 @@ import com.intellij.openapi.diagnostic.Logger
  *    [contributions]. A [com.intellij.psi.PsiTreeChangeListener] marks only
  *    the edited Blood file dirty, and a VFS [BulkFileListener] handles
  *    create/delete/rename/move events. Editing one file rebuilds only that
- *    file's contribution; unchanged files' models are never re-read. Project
- *    root changes invalidate the whole cache through
- *    [ProjectRootModificationTracker] and the content-root path list.
+ *    file's contribution; unchanged files' models are never re-read. Files are
+ *    parsed outside [lock], and a cancelled rebuild leaves its files dirty.
+ *    Every edit yields a new [Snapshot] instance, so results derived from a
+ *    snapshot stay valid for exactly as long as it is current. Project root
+ *    changes invalidate the whole cache through [ProjectRootModificationTracker].
  *  * **Mode transitions.** Dumb-mode entry/exit subscribe to
  *    [DumbService.DUMB_MODE]. Contributions are shared between smart and
  *    fallback snapshots, so switching modes reuses the exact same declaration
@@ -85,11 +93,36 @@ class BloodProjectIndex(private val project: Project) : Disposable {
     class Snapshot(
         val byQualifiedName: Map<String, List<BloodTopLevelDecl>>,
         val byName: Map<String, List<BloodTopLevelDecl>>,
-        val byFile: Map<VirtualFile, List<BloodTopLevelDecl>> = emptyMap(),
-        val source: SnapshotSource = SnapshotSource.INDEX,
+        val byFile: Map<VirtualFile, List<BloodTopLevelDecl>>,
+        val source: SnapshotSource,
+        /** Every Blood file of the workspace, including files without declarations. */
+        val files: List<BloodFile>,
+        private val duplicates: Lazy<Map<PsiElement, DuplicateDeclarationAnnotation>> = lazy(LazyThreadSafetyMode.PUBLICATION) {
+            BloodDeclarationDiagnostics.annotations(BloodDeclarationDiagnostics.findDuplicateGroups(byQualifiedName))
+                .associateBy { it.element }
+        },
     ) {
         /** All declarations in deterministic file/path order. */
-        val declarations: List<BloodTopLevelDecl> = byFile.values.flatten()
+        val declarations: List<BloodTopLevelDecl> get() = byFile.values.flatten()
+
+        /** `impl` blocks by the last segment of their target path. */
+        internal val implsByTargetName: Map<String, List<BloodImplRecord>> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+            files.flatMap { BloodSemanticFileModel.get(it).impls }.groupBy { it.targetPath.last() }
+        }
+
+        private val semantics = ConcurrentHashMap<BloodFile, BloodFileSemantics>()
+
+        /** Resolution results of [file] against this snapshot. */
+        internal fun semanticsOf(file: BloodFile): BloodFileSemantics =
+            semantics.compute(file) { _, existing ->
+                existing?.takeIf { it.isCurrent } ?: BloodFileSemantics(file, this)
+            }!!
+
+        /** A new snapshot for an edit that left every declaration in place. */
+        internal fun afterBodyEdit(): Snapshot = Snapshot(byQualifiedName, byName, byFile, source, files, duplicates)
+
+        /** The duplicate diagnostic of a top-level declaration, if it conflicts with another one. */
+        fun duplicateAnnotation(declaration: PsiElement): DuplicateDeclarationAnnotation? = duplicates.value[declaration]
 
         /** Duplicate declaration groups present in this snapshot. */
         fun duplicateGroups(): List<DuplicateDeclarationGroup> =
@@ -110,7 +143,16 @@ class BloodProjectIndex(private val project: Project) : Disposable {
         val indexNotReadyFallbacks: Long,
     )
 
-    private class FileContribution(val declarations: List<BloodTopLevelDecl>)
+    private class FileContribution(val file: BloodFile?, val declarations: List<BloodTopLevelDecl>) {
+        fun declaresSameAs(other: FileContribution): Boolean =
+            file === other.file && declarations.size == other.declarations.size &&
+                declarations.indices.all { i ->
+                    val a = declarations[i]
+                    val b = other.declarations[i]
+                    a.element === b.element && a.qualifiedName == b.qualifiedName &&
+                        a.namespace == b.namespace && a.isPrivate == b.isPrivate
+                }
+    }
 
     private val lock = Any()
 
@@ -121,9 +163,10 @@ class BloodProjectIndex(private val project: Project) : Disposable {
     private val dirtyFiles = LinkedHashSet<VirtualFile>()
 
     private var cachedSnapshot: Snapshot? = null
-    private var cachedFiles: List<VirtualFile> = emptyList()
-    private var cachedSource: SnapshotSource? = null
-    private var snapshotInvalid = true
+    private var cachedInventory: List<VirtualFile>? = null
+
+    /** Whether [contributions] hold declarations that [cachedSnapshot] does not. */
+    private var declarationsChanged = false
 
     private var smartInventory: List<VirtualFile>? = null
     private var smartInventoryDirty = true
@@ -140,7 +183,10 @@ class BloodProjectIndex(private val project: Project) : Disposable {
     private var rootTrackerSnapshot: Long = -1L
     private var contentRootPathsSnapshot: List<String> = emptyList()
 
+    @Volatile
     private var initialized = false
+
+    @Volatile
     private var disposed = false
 
     // Statistics.
@@ -164,7 +210,7 @@ class BloodProjectIndex(private val project: Project) : Disposable {
     private var workspaceFileProviderOverride: BloodWorkspaceFileProvider? = null
 
     private val defaultIndexFileProvider = BloodIndexFileProvider { p ->
-        FileTypeIndex.getFiles(BloodFileType, GlobalSearchScope.projectScope(p)).toList()
+        BloodWorkspaceFiles.eligibleFiles(p, FileTypeIndex.getFiles(BloodFileType, GlobalSearchScope.projectScope(p)))
     }
 
     private val defaultWorkspaceFileProvider = VfsWorkspaceFileProvider()
@@ -182,7 +228,7 @@ class BloodProjectIndex(private val project: Project) : Disposable {
         if (project.isDisposed || disposed) return null
         val app = ApplicationManager.getApplication()
         if (!app.isReadAccessAllowed) {
-            return ReadAction.compute<Snapshot?, RuntimeException> { snapshotInReadAction() }
+            return ReadAction.computeBlocking<Snapshot?, RuntimeException> { snapshotInReadAction() }
         }
         return snapshotInReadAction()
     }
@@ -190,37 +236,16 @@ class BloodProjectIndex(private val project: Project) : Disposable {
     /** Duplicate declaration groups for the current project snapshot. */
     fun duplicateGroups(): List<DuplicateDeclarationGroup> = snapshot()?.duplicateGroups() ?: emptyList()
 
-    /** Annotator-model diagnostics for every duplicated declaration element. */
-    fun duplicateAnnotations(): List<DuplicateDeclarationAnnotation> =
-        BloodDeclarationDiagnostics.annotations(duplicateGroups())
-
     /**
      * Registers a hook notified whenever a newly rebuilt snapshot has a
-     * different duplicate declaration group set. The hook is diagnostic only:
-     * exceptions it throws are logged and never affect resolution.
+     * different duplicate declaration group set.
      */
     fun setDuplicateDeclarationHook(hook: BloodDuplicateDeclarationHook?) {
         synchronized(lock) {
             duplicateHook = hook
             lastDuplicateSignature = null
         }
-        if (hook != null) {
-            val existing = synchronized(lock) { cachedSnapshot }
-            if (existing != null) {
-                val groups = existing.duplicateGroups()
-                val signature = duplicateSignature(groups)
-                synchronized(lock) {
-                    if (duplicateHook === hook) {
-                        lastDuplicateSignature = signature
-                        try {
-                            hook.onDuplicates(groups)
-                        } catch (e: Exception) {
-                            LOG.warn("Blood duplicate declaration hook failed", e)
-                        }
-                    }
-                }
-            }
-        }
+        synchronized(lock) { cachedSnapshot }?.let { notifyDuplicateHook(it) }
     }
 
     /** Exposes cache/provider diagnostics. Never triggers a disk scan. */
@@ -240,17 +265,6 @@ class BloodProjectIndex(private val project: Project) : Disposable {
                 indexNotReadyFallbacks = indexNotReadyFallbackCount,
             )
         }
-    }
-
-    /**
-     * Schedules the index-independent workspace inventory scan in the
-     * background if it is not already cached. Safe to call from the EDT (for
-     * example from a post-startup activity); it never blocks.
-     */
-    fun precomputeWorkspaceFallback() {
-        ensureInitialized()
-        if (project.isDisposed || disposed) return
-        scheduleFallbackScanIfNeeded()
     }
 
     // ---------------------------------------------------------------------
@@ -333,17 +347,11 @@ class BloodProjectIndex(private val project: Project) : Disposable {
     private fun snapshotInReadAction(): Snapshot? {
         if (project.isDisposed || disposed) return null
         ensureInitialized()
-        synchronized(lock) {
-            checkRootTrackerLocked()
-        }
+        checkRootTracker()
 
-        val dumb = isDumbMode()
-        if (!dumb) {
+        if (!isDumbMode()) {
             try {
-                val files = loadSmartFiles()
-                synchronized(lock) {
-                    return buildSnapshotLocked(files, SnapshotSource.INDEX)
-                }
+                return buildSnapshot(loadSmartFiles(), SnapshotSource.INDEX)
             } catch (_: IndexNotReadyException) {
                 // Deliberately do not cache anything on failure: the next call
                 // retries the index provider once the index is ready, and this
@@ -358,14 +366,11 @@ class BloodProjectIndex(private val project: Project) : Disposable {
 
     private fun loadSmartFiles(): List<VirtualFile> {
         synchronized(lock) {
-            if (!smartInventoryDirty && smartInventory != null) return smartInventory!!
+            smartInventory?.takeIf { !smartInventoryDirty }?.let { return it }
         }
 
         val provider = indexFileProviderOverride ?: defaultIndexFileProvider
-        val found = provider.findBloodFiles(project)
-            .filter { it.isValid }
-            .distinctBy { it.path }
-            .sortedBy { it.path }
+        val found = normalizedInventory(provider.findBloodFiles(project))
 
         synchronized(lock) {
             smartInventory = found
@@ -373,44 +378,29 @@ class BloodProjectIndex(private val project: Project) : Disposable {
             // Seed the fallback inventory from the index result in production.
             // When a test workspace provider is installed, leave the fallback
             // inventory for that provider so tests observe its use.
-            if (workspaceFileProviderOverride == null &&
-                (fallbackInventory == null || fallbackInventoryDirty)
-            ) {
-                val eligible = try {
-                    BloodWorkspaceFiles.filterEligible(project, found)
-                } catch (_: IndexNotReadyException) {
-                    null
-                }
-                if (eligible != null) {
-                    fallbackInventory = eligible
-                    fallbackInventoryDirty = false
-                }
+            if (workspaceFileProviderOverride == null && indexFileProviderOverride == null) {
+                fallbackInventory = found
+                fallbackInventoryDirty = false
             }
             return found
         }
     }
 
+    private fun normalizedInventory(files: Collection<VirtualFile>): List<VirtualFile> =
+        files.filter { it.isValid && BloodWorkspaceFiles.isBloodFile(it) }.distinctBy { it.path }.sortedBy { it.path }
+
     private fun fallbackSnapshot(): Snapshot? {
         val provider = workspaceFileProviderOverride ?: defaultWorkspaceFileProvider
-        val cachedInventory = synchronized(lock) {
-            if (!fallbackInventoryDirty) fallbackInventory else null
-        }
-        if (cachedInventory != null) {
-            synchronized(lock) {
-                return buildSnapshotLocked(cachedInventory, SnapshotSource.WORKSPACE_FALLBACK)
-            }
-        }
+        val cached = synchronized(lock) { fallbackInventory.takeIf { !fallbackInventoryDirty } }
+        if (cached != null) return buildSnapshot(cached, SnapshotSource.WORKSPACE_FALLBACK)
 
-        val app = ApplicationManager.getApplication()
-        val synchronouslySafe = provider.isSynchronousSafe || !app.isDispatchThread
-        if (synchronouslySafe) {
-            val collected = collectWorkspaceFiles(provider)
+        if (provider.isSynchronousSafe || !ApplicationManager.getApplication().isDispatchThread) {
+            val collected = normalizedInventory(provider.collectBloodFiles(project))
             synchronized(lock) {
-                if (disposed || project.isDisposed) return null
                 fallbackInventory = collected
                 fallbackInventoryDirty = false
-                return buildSnapshotLocked(collected, SnapshotSource.WORKSPACE_FALLBACK)
             }
+            return buildSnapshot(collected, SnapshotSource.WORKSPACE_FALLBACK)
         }
 
         // On the EDT with a VFS provider, never run a potentially disk-touching
@@ -418,21 +408,6 @@ class BloodProjectIndex(private val project: Project) : Disposable {
         // last cached snapshot until the scan finishes.
         scheduleFallbackScan(provider)
         return synchronized(lock) { cachedSnapshot }
-    }
-
-    private fun collectWorkspaceFiles(provider: BloodWorkspaceFileProvider): List<VirtualFile> {
-        val compute = {
-            provider.collectBloodFiles(project)
-                .filter { it.isValid }
-                .distinctBy { it.path }
-                .sortedBy { it.path }
-        }
-        val app = ApplicationManager.getApplication()
-        return if (app.isReadAccessAllowed) {
-            compute()
-        } else {
-            ReadAction.compute<List<VirtualFile>, RuntimeException> { compute() }
-        }
     }
 
     private fun scheduleFallbackScanIfNeeded() {
@@ -460,16 +435,9 @@ class BloodProjectIndex(private val project: Project) : Disposable {
         ApplicationManager.getApplication().executeOnPooledThread {
             var result: List<VirtualFile>? = null
             try {
-                result = ReadAction.compute<List<VirtualFile>, RuntimeException> {
-                    if (project.isDisposed || disposed) {
-                        emptyList()
-                    } else {
-                        provider.collectBloodFiles(project)
-                            .filter { it.isValid }
-                            .distinctBy { it.path }
-                            .sortedBy { it.path }
-                    }
-                }
+                result = ReadAction.nonBlocking<List<VirtualFile>> {
+                    normalizedInventory(provider.collectBloodFiles(project))
+                }.expireWith(this).executeSynchronously()
             } catch (_: ProcessCanceledException) {
                 result = null
             } catch (e: Throwable) {
@@ -492,98 +460,91 @@ class BloodProjectIndex(private val project: Project) : Disposable {
         }
     }
 
-    private fun buildSnapshotLocked(files: List<VirtualFile>, source: SnapshotSource): Snapshot {
-        val existing = cachedSnapshot
-        if (existing != null &&
-            !snapshotInvalid &&
-            cachedSource == source &&
-            dirtyFiles.isEmpty() &&
-            (cachedFiles === files || cachedFiles == files)
-        ) {
-            return existing
-        }
-
-        val validFiles = files.asSequence()
-            .filter { it.isValid && BloodWorkspaceFiles.isBloodFile(it) }
-            .distinctBy { it.path }
-            .sortedBy { it.path }
-            .toList()
-
-        // Opportunistically prune contributions of deleted/invalid files.
-        if (contributions.isNotEmpty()) {
-            val iterator = contributions.keys.iterator()
-            while (iterator.hasNext()) {
-                if (!iterator.next().isValid) iterator.remove()
+    /**
+     * Builds the snapshot for [files]. Runs under a read action, so no file can
+     * turn dirty while its contribution is being built.
+     */
+    private fun buildSnapshot(files: List<VirtualFile>, source: SnapshotSource): Snapshot {
+        val outdated = synchronized(lock) {
+            if (dirtyFiles.isEmpty()) currentSnapshotLocked(files, source)?.let { return it }
+            files.filter { file ->
+                val contribution = contributions[file]
+                contribution == null || file in dirtyFiles || contribution.file?.isValid == false
             }
         }
 
-        val rebuilt = ArrayList<VirtualFile>()
-        for (file in validFiles) {
-            val wasDirty = dirtyFiles.remove(file)
-            if (wasDirty || !contributions.containsKey(file)) {
-                contributions[file] = buildFileContribution(file)
-                rebuilt.add(file)
-                totalFileContributionBuilds++
+        val rebuilt = LinkedHashMap<VirtualFile, FileContribution>()
+        try {
+            for (file in outdated) {
+                ProgressManager.checkCanceled()
+                rebuilt[file] = buildFileContribution(file)
             }
-        }
-        // Dirty markers for files outside the current inventory can be discarded.
-        dirtyFiles.clear()
-
-        val byQualified = HashMap<String, MutableList<BloodTopLevelDecl>>()
-        val byName = HashMap<String, MutableList<BloodTopLevelDecl>>()
-        val byFile = LinkedHashMap<VirtualFile, List<BloodTopLevelDecl>>()
-        for (file in validFiles) {
-            val decls = contributions[file]?.declarations ?: continue
-            if (decls.isEmpty()) continue
-            byFile[file] = decls
-            for (decl in decls) {
-                byQualified.getOrPut(decl.qualifiedName) { ArrayList() }.add(decl)
-                byName.getOrPut(decl.name) { ArrayList() }.add(decl)
+        } finally {
+            // Keep what a cancelled build finished; the remaining files stay outdated.
+            synchronized(lock) {
+                for ((file, contribution) in rebuilt) {
+                    if (contributions[file]?.declaresSameAs(contribution) == true) continue
+                    contributions[file] = contribution
+                    declarationsChanged = true
+                }
+                dirtyFiles.removeAll(rebuilt.keys)
+                totalFileContributionBuilds += rebuilt.size
             }
         }
 
-        val snapshot = Snapshot(
-            byQualifiedName = byQualified,
-            byName = byName,
-            byFile = byFile,
-            source = source,
-        )
-        cachedSnapshot = snapshot
-        cachedFiles = validFiles
-        cachedSource = source
-        snapshotInvalid = false
-        totalSnapshotRebuilds++
-        lastRebuiltFiles = rebuilt.map { it.path }
+        val snapshot = synchronized(lock) {
+            val inventory = files.toHashSet()
+            // Dirty markers for files outside the current inventory can be discarded.
+            dirtyFiles.retainAll(inventory)
+            contributions.keys.removeIf { !it.isValid }
 
-        notifyDuplicateHookLocked(byQualified)
+            totalSnapshotRebuilds++
+            lastRebuiltFiles = rebuilt.keys.map { it.path }
+            if (!declarationsChanged) {
+                currentSnapshotLocked(files, source)?.let { current ->
+                    return@synchronized current.afterBodyEdit().also { cachedSnapshot = it }
+                }
+            }
+
+            val byQualified = HashMap<String, MutableList<BloodTopLevelDecl>>()
+            val byName = HashMap<String, MutableList<BloodTopLevelDecl>>()
+            val byFile = LinkedHashMap<VirtualFile, List<BloodTopLevelDecl>>()
+            val psiFiles = ArrayList<BloodFile>(files.size)
+            for (file in files) {
+                val contribution = contributions[file] ?: continue
+                contribution.file?.let { psiFiles.add(it) }
+                if (contribution.declarations.isEmpty()) continue
+                byFile[file] = contribution.declarations
+                for (decl in contribution.declarations) {
+                    byQualified.getOrPut(decl.qualifiedName) { ArrayList() }.add(decl)
+                    byName.getOrPut(decl.name) { ArrayList() }.add(decl)
+                }
+            }
+            cachedInventory = files
+            declarationsChanged = false
+            Snapshot(byQualified, byName, byFile, source, psiFiles).also { cachedSnapshot = it }
+        }
+        notifyDuplicateHook(snapshot)
         return snapshot
     }
 
+    private fun currentSnapshotLocked(files: List<VirtualFile>, source: SnapshotSource): Snapshot? =
+        cachedSnapshot?.takeIf { it.source == source && cachedInventory === files }
+
     private fun buildFileContribution(virtualFile: VirtualFile): FileContribution {
-        val psiFile = try {
-            PsiManager.getInstance(project).findFile(virtualFile)
-        } catch (_: ProcessCanceledException) {
-            null
-        }
-        val declarations = if (psiFile is BloodFile) {
-            BloodFileModel.get(psiFile).topLevel.toList()
-        } else {
-            emptyList()
-        }
-        return FileContribution(declarations)
+        val psiFile = PsiManager.getInstance(project).findFile(virtualFile) as? BloodFile
+        return FileContribution(psiFile, psiFile?.let { BloodFileModel.get(it).topLevel }.orEmpty())
     }
 
-    private fun notifyDuplicateHookLocked(byQualified: Map<String, List<BloodTopLevelDecl>>) {
-        val hook = duplicateHook ?: return
-        val groups = BloodDeclarationDiagnostics.findDuplicateGroups(byQualified)
+    private fun notifyDuplicateHook(snapshot: Snapshot) {
+        val hook = synchronized(lock) { duplicateHook } ?: return
+        val groups = snapshot.duplicateGroups()
         val signature = duplicateSignature(groups)
-        if (signature == lastDuplicateSignature) return
-        lastDuplicateSignature = signature
-        try {
-            hook.onDuplicates(groups)
-        } catch (e: Exception) {
-            LOG.warn("Blood duplicate declaration hook failed", e)
+        synchronized(lock) {
+            if (duplicateHook !== hook || signature == lastDuplicateSignature) return
+            lastDuplicateSignature = signature
         }
+        hook.onDuplicates(groups)
     }
 
     private fun duplicateSignature(groups: List<DuplicateDeclarationGroup>): String =
@@ -592,43 +553,26 @@ class BloodProjectIndex(private val project: Project) : Disposable {
         }
 
     private fun invalidateSnapshotWrapperLocked() {
-        snapshotInvalid = true
         cachedSnapshot = null
-        cachedFiles = emptyList()
-        cachedSource = null
+        cachedInventory = null
     }
 
     // ---------------------------------------------------------------------
     // Root tracking
     // ---------------------------------------------------------------------
 
-    private fun checkRootTrackerLocked(): Boolean {
-        val trackerCount = try {
-            ProjectRootModificationTracker.getInstance(project).modificationCount
-        } catch (_: Exception) {
-            rootTrackerSnapshot
-        }
-        val contentRoots = try {
-            ProjectRootManager.getInstance(project).contentRoots
-                .map { it.path }
-                .sorted()
-        } catch (_: Exception) {
-            contentRootPathsSnapshot
-        }
-
-        if (rootTrackerSnapshot < 0L) {
-            rootTrackerSnapshot = trackerCount
-            contentRootPathsSnapshot = contentRoots
-            return false
-        }
-        if (trackerCount != rootTrackerSnapshot || contentRoots != contentRootPathsSnapshot) {
-            rootTrackerSnapshot = trackerCount
-            contentRootPathsSnapshot = contentRoots
+    private fun checkRootTracker() {
+        val current = ProjectRootModificationTracker.getInstance(project).modificationCount
+        synchronized(lock) {
+            if (current == rootTrackerSnapshot) return
+            rootTrackerSnapshot = current
+            contentRootPathsSnapshot = contentRootPaths()
             resetAllCachesLocked()
-            return true
         }
-        return false
     }
+
+    private fun contentRootPaths(): List<String> =
+        ProjectRootManager.getInstance(project).contentRoots.map { it.path.trimEnd('/') }
 
     private fun resetAllCachesLocked() {
         contributions.clear()
@@ -637,10 +581,7 @@ class BloodProjectIndex(private val project: Project) : Disposable {
         smartInventoryDirty = true
         fallbackInventory = null
         fallbackInventoryDirty = true
-        cachedSnapshot = null
-        cachedFiles = emptyList()
-        cachedSource = null
-        snapshotInvalid = true
+        invalidateSnapshotWrapperLocked()
         lastDuplicateSignature = null
         workspaceMutationCounter++
         activeScanId = null
@@ -654,11 +595,8 @@ class BloodProjectIndex(private val project: Project) : Disposable {
         if (initialized || disposed || project.isDisposed) return
         synchronized(lock) {
             if (initialized || disposed || project.isDisposed) return
-            initialized = true
             rootTrackerSnapshot = ProjectRootModificationTracker.getInstance(project).modificationCount
-            contentRootPathsSnapshot = ProjectRootManager.getInstance(project).contentRoots
-                .map { it.path }
-                .sorted()
+            contentRootPathsSnapshot = contentRootPaths()
 
             val connection = project.messageBus.connect(this)
             connection.subscribe(VirtualFileManager.VFS_CHANGES, object : BulkFileListener {
@@ -686,6 +624,7 @@ class BloodProjectIndex(private val project: Project) : Disposable {
                 }
             })
             PsiManager.getInstance(project).addPsiTreeChangeListener(psiListener, this)
+            initialized = true
         }
     }
 
@@ -712,116 +651,45 @@ class BloodProjectIndex(private val project: Project) : Disposable {
     }
 
     private fun handleVfsEventLocked(event: VFileEvent) {
-        val path = event.path
-        if (!isPathInContentRootsLocked(path)) return
-        val fileFromEvent = event.file
-        val bloodPath = path.endsWith(".blood", ignoreCase = true) ||
-            (fileFromEvent != null && BloodWorkspaceFiles.isBloodFile(fileFromEvent))
-        val isDirectory = event is VFileCreateEvent && event.isDirectory ||
-            (fileFromEvent != null && fileFromEvent.isDirectory)
-
-        // Ignore changes inside excluded/tool/build/generated directories.
-        // Directory events include the directory's own name in the check.
-        if (BloodWorkspaceFiles.isPathUnderExcludedDirectory(
-                if (isDirectory) "$path/placeholder" else path,
-                contentRootPathsSnapshot,
-            )
-        ) {
-            return
-        }
-
+        val file = event.file
         when (event) {
-            is VFileContentChangeEvent -> {
-                if (bloodPath && fileFromEvent != null) {
-                    dirtyFiles.add(fileFromEvent)
-                }
-            }
+            is VFileContentChangeEvent -> if (BloodWorkspaceFiles.isBloodFile(event.file)) dirtyFiles.add(event.file)
 
             is VFileCreateEvent -> {
-                if (event.isDirectory) {
+                if (!isWorkspacePathLocked(event.path, event.isDirectory)) return
+                if (event.isDirectory || file == null) {
                     markStructuralChangeLocked()
-                } else if (bloodPath && fileFromEvent != null) {
-                    workspaceMutationCounter++
-                    smartInventoryDirty = true
-                    dirtyFiles.add(fileFromEvent)
-                    val inventory = fallbackInventory
-                    if (inventory != null && !fallbackInventoryDirty) {
-                        if (inventory.none { it.path == fileFromEvent.path }) {
-                            fallbackInventory = (inventory + fileFromEvent).sortedBy { it.path }
-                        }
-                    } else if (inventory == null) {
-                        fallbackInventoryDirty = true
+                } else {
+                    val eligible = BloodWorkspaceFiles.isEligibleProjectFile(file, ProjectFileIndex.getInstance(project))
+                    updateInventoryLocked { inventory ->
+                        val others = inventory.filterNot { it.path == file.path }
+                        if (eligible) (others + file).sortedBy { it.path } else others
                     }
-                    invalidateSnapshotWrapperLocked()
                 }
             }
 
             is VFileDeleteEvent -> {
-                val directoryEvent = isDirectory || hasTrackedUnderPathLocked(path)
-                if (directoryEvent) {
-                    workspaceMutationCounter++
-                    smartInventoryDirty = true
-                    removeContributionsUnderPathLocked(path)
-                    val inventory = fallbackInventory
-                    if (inventory != null && !fallbackInventoryDirty) {
-                        fallbackInventory = inventory.filterNot { it.path == path || it.path.startsWith("$path/") }
-                    } else {
-                        fallbackInventoryDirty = true
-                    }
-                    invalidateSnapshotWrapperLocked()
-                } else if (bloodPath) {
-                    workspaceMutationCounter++
-                    smartInventoryDirty = true
-                    removeContributionsAtPathLocked(path)
-                    val inventory = fallbackInventory
-                    if (inventory != null && !fallbackInventoryDirty) {
-                        fallbackInventory = inventory.filterNot { it.path == path }
-                    } else {
-                        fallbackInventoryDirty = true
-                    }
-                    invalidateSnapshotWrapperLocked()
-                }
+                if (!isWorkspacePathLocked(event.path, event.file.isDirectory)) return
+                removeContributionsUnderPathLocked(event.path)
+                updateInventoryLocked { inventory -> inventory.filterNot { isUnderPath(it.path, event.path) } }
             }
 
-            is VFileMoveEvent -> {
-                if (bloodPath || isDirectory || hasTrackedUnderPathLocked(event.oldPath)) {
-                    workspaceMutationCounter++
-                    smartInventoryDirty = true
-                    removeContributionsUnderPathLocked(event.oldPath)
-                    fallbackInventoryDirty = true
-                    activeScanId = null
-                    invalidateSnapshotWrapperLocked()
-                }
-            }
+            is VFileMoveEvent -> relocateLocked(event.oldPath, event.newPath, event.file.isDirectory)
 
-            is VFilePropertyChangeEvent -> {
-                if (event.isRename) {
-                    val oldPath = event.oldPath
-                    val oldBlood = oldPath.endsWith(".blood", ignoreCase = true)
-                    if (bloodPath || oldBlood || isDirectory || hasTrackedUnderPathLocked(oldPath)) {
-                        workspaceMutationCounter++
-                        smartInventoryDirty = true
-                        removeContributionsAtPathLocked(oldPath)
-                        if (isDirectory || hasTrackedUnderPathLocked(oldPath)) {
-                            removeContributionsUnderPathLocked(oldPath)
-                        }
-                        fallbackInventoryDirty = true
-                        activeScanId = null
-                        invalidateSnapshotWrapperLocked()
-                    }
-                }
-            }
+            is VFilePropertyChangeEvent ->
+                if (event.isRename) relocateLocked(event.oldPath, event.newPath, event.file.isDirectory)
 
-            is VFileCopyEvent -> {
-                if (bloodPath || isDirectory) {
-                    workspaceMutationCounter++
-                    smartInventoryDirty = true
-                    fallbackInventoryDirty = true
-                    activeScanId = null
-                    invalidateSnapshotWrapperLocked()
-                }
-            }
+            is VFileCopyEvent ->
+                if (isWorkspacePathLocked(event.path, event.file.isDirectory)) markStructuralChangeLocked()
         }
+    }
+
+    /** A move or rename can enter or leave the workspace, so either end being in it matters. */
+    private fun relocateLocked(oldPath: String, newPath: String, isDirectory: Boolean) {
+        if (!isWorkspacePathLocked(oldPath, isDirectory) && !isWorkspacePathLocked(newPath, isDirectory)) return
+        // The event arrives after the change: contribution keys already report the new path.
+        removeContributionsUnderPathLocked(newPath)
+        markStructuralChangeLocked()
     }
 
     private fun markStructuralChangeLocked() {
@@ -832,45 +700,27 @@ class BloodProjectIndex(private val project: Project) : Disposable {
         invalidateSnapshotWrapperLocked()
     }
 
-    private fun isPathInContentRootsLocked(path: String): Boolean {
-        val normalized = path.replace('\\', '/')
-        for (root in contentRootPathsSnapshot) {
-            val normalizedRoot = root.replace('\\', '/').trimEnd('/')
-            if (normalized == normalizedRoot || normalized.startsWith("$normalizedRoot/")) return true
-        }
-        return false
-    }
-
-    private fun removeContributionsAtPathLocked(path: String) {
-        val iterator = contributions.keys.iterator()
-        while (iterator.hasNext()) {
-            if (iterator.next().path == path) iterator.remove()
-        }
-        val dirtyIterator = dirtyFiles.iterator()
-        while (dirtyIterator.hasNext()) {
-            if (dirtyIterator.next().path == path) dirtyIterator.remove()
+    /** Applies a single-file change to the fallback inventory without a rescan. */
+    private fun updateInventoryLocked(update: (List<VirtualFile>) -> List<VirtualFile>) {
+        val inventory = fallbackInventory.takeIf { !fallbackInventoryDirty }
+        markStructuralChangeLocked()
+        if (inventory != null) {
+            fallbackInventory = update(inventory)
+            fallbackInventoryDirty = false
         }
     }
 
-    private fun hasTrackedUnderPathLocked(path: String): Boolean {
-        val prefix = if (path.endsWith("/")) path else "$path/"
-        if (contributions.keys.any { it.path.startsWith(prefix) }) return true
-        val inventory = fallbackInventory
-        return inventory != null && inventory.any { it.path.startsWith(prefix) }
-    }
+    /** Whether [path] can hold workspace sources: a Blood file or a directory in project content. */
+    private fun isWorkspacePathLocked(path: String, isDirectory: Boolean): Boolean =
+        (isDirectory || path.endsWith(".${BloodWorkspaceFiles.BLOOD_EXTENSION}", ignoreCase = true)) &&
+            contentRootPathsSnapshot.any { isUnderPath(path, it) && !BloodWorkspaceFiles.isStorePath(path, it) }
+
+    private fun isUnderPath(path: String, ancestor: String): Boolean =
+        path == ancestor || path.startsWith("$ancestor/")
 
     private fun removeContributionsUnderPathLocked(path: String) {
-        val prefix = if (path.endsWith("/")) path else "$path/"
-        val iterator = contributions.keys.iterator()
-        while (iterator.hasNext()) {
-            val current = iterator.next()
-            if (current.path == path || current.path.startsWith(prefix)) iterator.remove()
-        }
-        val dirtyIterator = dirtyFiles.iterator()
-        while (dirtyIterator.hasNext()) {
-            val current = dirtyIterator.next()
-            if (current.path == path || current.path.startsWith(prefix)) dirtyIterator.remove()
-        }
+        contributions.keys.removeIf { isUnderPath(it.path, path) }
+        dirtyFiles.removeIf { isUnderPath(it.path, path) }
     }
 
     override fun dispose() {

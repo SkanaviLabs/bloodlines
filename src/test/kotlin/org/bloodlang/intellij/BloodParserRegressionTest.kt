@@ -204,7 +204,7 @@ class BloodParserRegressionTest : BloodLightTestCase() {
             }
         """.trimIndent()
         val file = configure(code)
-        assertNoErrors(file)
+        assertErrors(file, "cannot be written unparenthesized in a `match` header")
         val text = file.text
 
         assertEquals(1, elementsOfType(file, T.MATCH_EXPR).size)

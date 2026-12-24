@@ -10,7 +10,8 @@ import org.bloodlang.intellij.resolve.BloodFileModel
 /**
  * Parsing, lexical scoping, navigation, Find Usages and Rename for binders in
  * destructuring parameters (tuple, struct, enum and nested patterns) of
- * functions, tests, props and closures.
+ * functions, tests, props and closures. Blood has no such parameters: every
+ * one is a syntax error, but its names still resolve.
  */
 class BloodDestructuringParameterTest : BloodLightTestCase() {
 
@@ -45,7 +46,7 @@ class BloodDestructuringParameterTest : BloodLightTestCase() {
             }
             """.trimIndent(),
         )
-        assertNoErrors(file)
+        assertErrors(file, "a parameter is a single name")
 
         val declared = parameterPatternBinders(file)
         assertEquals(listOf("a", "b"), declared.map { it.name })
@@ -99,7 +100,7 @@ class BloodDestructuringParameterTest : BloodLightTestCase() {
             }
             """.trimIndent(),
         )
-        assertNoErrors(file)
+        assertErrors(file, "a parameter is a single name")
 
         val declared = binders(file)
         assertEquals(listOf("x", "qty", "type"), declared.map { it.name })
@@ -127,7 +128,7 @@ class BloodDestructuringParameterTest : BloodLightTestCase() {
             """
             struct Point { x: u64, y: u64 }
             struct Line { start: Point, qty: u64, r#type: u64 }
-            fn total(Line { start: Point { x, y: _ }, qty, kind }: Line) -> u64 {
+            fn total(Line { start: Point { x, y: _ }, qty, r#type: kind }: Line) -> u64 {
                 x + qty + kind
             }
             """.trimIndent(),
@@ -142,7 +143,7 @@ class BloodDestructuringParameterTest : BloodLightTestCase() {
             fn first((a, _): (u64, u64)) -> u64 { a }
             """.trimIndent(),
         )
-        assertNoErrors(file)
+        assertErrors(file, "a parameter is a single name", "a parameter is a single name", "a parameter is a single name")
 
         val declared = binders(file)
         assertEquals(listOf("v", "a"), declared.map { it.name })
@@ -175,7 +176,7 @@ class BloodDestructuringParameterTest : BloodLightTestCase() {
             }
             """.trimIndent(),
         )
-        assertNoErrors(file)
+        assertErrors(file, "a parameter is a single name", "a parameter is a single name")
 
         val declared = binders(file)
         assertEquals(listOf("x", "y", "x", "y"), declared.map { it.name })
@@ -193,7 +194,7 @@ class BloodDestructuringParameterTest : BloodLightTestCase() {
         myFixture.checkResult(
             """
             struct Point { x: u64, y: u64 }
-            test "test args" (Point { width, y }: Point) {
+            test "test args" (Point { x: width, y }: Point) {
                 assert width + y == 3
             }
             prop "prop args" (Point { x, y }: Point) {
@@ -208,13 +209,13 @@ class BloodDestructuringParameterTest : BloodLightTestCase() {
             """
             struct Point { x: u64, y: u64 }
             fn f(xs: Vec<Point>) -> u64 {
-                let a = xs.map { Point { x, y } => x + y }
-                let b = xs.map { ((p, q)) => p + q }
+                let a = xs.map(|Point { x, y }| x + y)
+                let b = xs.map(|(p, q)| p + q)
                 a + b
             }
             """.trimIndent(),
         )
-        assertNoErrors(file)
+        assertErrors(file, "a parameter is a single name", "a parameter is a single name")
 
         val declared = parameterPatternBinders(file)
         assertEquals(listOf("x", "y", "p", "q"), declared.map { it.name })
@@ -246,8 +247,8 @@ class BloodDestructuringParameterTest : BloodLightTestCase() {
             """
             struct Point { x: u64, y: u64 }
             fn f(xs: Vec<Point>) -> u64 {
-                let a = xs.map { Point { xCoord, y } => xCoord + y }
-                let b = xs.map { ((p, q)) => p + q }
+                let a = xs.map(|Point { x: xCoord, y }| xCoord + y)
+                let b = xs.map(|(p, q)| p + q)
                 a + b
             }
             """.trimIndent(),
@@ -264,7 +265,7 @@ class BloodDestructuringParameterTest : BloodLightTestCase() {
             }
             """.trimIndent(),
         )
-        assertNoErrors(file)
+        assertErrors(file, "a parameter is a single name")
 
         val declared = binders(file)
         val paramX = declared.first { it.kind === T.BINDER && it.name == "x" && it.parent.node.elementType === T.PARAM }
@@ -282,7 +283,7 @@ class BloodDestructuringParameterTest : BloodLightTestCase() {
         myFixture.checkResult(
             """
             struct Point { x: u64, y: u64 }
-            fn f(Point { base, y }: Point) -> u64 {
+            fn f(Point { x: base, y }: Point) -> u64 {
                 let x = base + 1
                 x
             }
@@ -296,11 +297,11 @@ class BloodDestructuringParameterTest : BloodLightTestCase() {
             struct Point { x: u64, y: u64 }
             fn f(_: u64, (a, _): (u64, u64), Point { x: _ }: Point) -> u64 { a }
             fn g(xs: Vec<u64>) -> u64 {
-                xs.map { (_, v) => v }
+                xs.map { _, v => v }
             }
             """.trimIndent(),
         )
-        assertNoErrors(file)
+        assertErrors(file, "a parameter is a single name", "a parameter is a single name")
 
         val declared = binders(file)
         assertEquals(listOf("a", "v"), declared.map { it.name })

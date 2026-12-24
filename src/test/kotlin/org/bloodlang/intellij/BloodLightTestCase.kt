@@ -42,6 +42,15 @@ abstract class BloodLightTestCase : BasePlatformTestCase() {
         return element as? BloodNamedElementImpl
     }
 
+    /** Requires exactly the syntax errors whose messages contain [fragments], in source order. */
+    protected fun assertErrors(file: PsiFile, vararg fragments: String) {
+        val messages = PsiTreeUtil.findChildrenOfType(file, PsiErrorElement::class.java).map { it.errorDescription }
+        assertTrue(
+            "Expected syntax errors ${fragments.toList()}, got $messages",
+            messages.size == fragments.size && messages.zip(fragments).all { (message, fragment) -> fragment in message },
+        )
+    }
+
     protected fun resolveAtCaret(): PsiElement? = ReadAction.compute<PsiElement?, RuntimeException> {
         referenceAtCaret()?.reference?.resolve()
     }

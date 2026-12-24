@@ -20,8 +20,17 @@ import org.bloodlang.intellij.refactoring.extract.BloodIntroduceVariableHandler
  */
 class BloodRefactoringSupportProvider : RefactoringSupportProvider() {
 
-    override fun isInplaceRenameAvailable(element: PsiElement, context: PsiElement?): Boolean =
-        element is BloodNamedElementImpl && element.nameIdentifier != null
+    /**
+     * The simple in-place rename types over every occurrence without checking
+     * conflicts, expanding shorthand fields or renaming implementations, so it
+     * is off. The member variant edits in place too, but finishes through the
+     * rename processor. It starts from [BloodNamedElementImpl.getName], which
+     * omits `r#`, so raw identifiers use the dialog.
+     */
+    override fun isInplaceRenameAvailable(element: PsiElement, context: PsiElement?): Boolean = false
+
+    override fun isMemberInplaceRenameAvailable(element: PsiElement, context: PsiElement?): Boolean =
+        element is BloodNamedElementImpl && element.nameIdentifier?.text?.startsWith("r#") == false
 
     override fun isSafeDeleteAvailable(element: PsiElement): Boolean =
         BloodSafeDeleteProcessor.targetFor(element) != null

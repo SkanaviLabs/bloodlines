@@ -5,9 +5,11 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.TextRange
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
+import com.intellij.psi.util.PsiTreeUtil
 import org.bloodlang.intellij.BloodTypes as T
 import org.bloodlang.intellij.psi.BloodFile
-import org.bloodlang.intellij.resolve.BloodFileModel
+import org.bloodlang.intellij.psi.BloodReferenceExprImpl
+import org.bloodlang.intellij.refactoring.extract.BloodExpressions.Companion.children
 
 /** Result of a headless Extract Variable invocation. */
 sealed class ExtractVariableResult {
@@ -18,6 +20,8 @@ sealed class ExtractVariableResult {
         val replacedRanges: List<TextRange>,
         val extraOccurrencesReplaced: Int,
         val warnings: List<String>,
+        /** Offset of the declared name in the edited document. */
+        val nameOffset: Int,
     ) : ExtractVariableResult()
 
     data class Failure(val message: String) : ExtractVariableResult()
@@ -29,26 +33,24 @@ sealed class ExtractVariableResult {
  *
  * The selected expression is bound with `let name = expr` immediately before
  * its enclosing statement (inside the innermost enclosing `BLOCK`), and the
- * selected occurrence is replaced by `name`. Additional identical occurrences
- * inside the same block are replaced only when the expression is side-effect
- * free, no local it reads is shadowed there, and the replacement is scope-safe.
- *
- * The processor never opens a dialog and performs at most one write command,
- * so it can be called from tests and from an editor action handler alike.
+ * selected occurrence is replaced by `name`. The selection must be one
+ * expression node in a value position, and it must run exactly once and before
+ * anything else with side effects in its statement; otherwise the refactoring
+ * is refused. Additional identical occurrences in the same block are replaced
+ * only when the expression is side-effect free and nothing it reads changes in
+ * between.
  */
 class BloodExtractVariableProcessor(private val project: Project) {
 
-    private sealed class PlanOutcome {
-        data class Failure(val message: String) : PlanOutcome()
-        class Planned(
-            val name: String,
-            val declarationText: String,
-            val edits: List<BloodTextEdit>,
-            val replacedRanges: List<TextRange>,
-            val extraCount: Int,
-            val warnings: List<String>,
-        ) : PlanOutcome()
-    }
+    private class Plan(
+        val source: String,
+        val name: String,
+        val declarationText: String,
+        val edits: List<BloodTextEdit>,
+        val replacedRanges: List<TextRange>,
+        val warnings: List<String>,
+        val nameOffset: Int,
+    )
 
     fun extractVariable(
         file: PsiFile,
@@ -59,408 +61,234 @@ class BloodExtractVariableProcessor(private val project: Project) {
         if (!BloodRefactorText.isBloodFile(file)) {
             return ExtractVariableResult.Failure("Extract Variable is only available for Blood files.")
         }
-        val outcome = ReadAction.compute<PlanOutcome, RuntimeException> {
-            planOutcome(file, selection, name, replaceAdditionalIdentical)
+        BloodRefactorText.commit(file)
+        val plan = try {
+            ReadAction.computeBlocking<Plan, RuntimeException> { buildPlan(file, selection, name, replaceAdditionalIdentical) }
+        } catch (e: BloodExtractionException) {
+            return ExtractVariableResult.Failure(e.message!!)
         }
-        return when (outcome) {
-            is PlanOutcome.Failure -> ExtractVariableResult.Failure(outcome.message)
-            is PlanOutcome.Planned -> {
-                val applied = BloodRefactorText.applyEdits(project, "Extract Variable", file, outcome.edits)
-                if (!applied) {
-                    ExtractVariableResult.Failure("Could not edit ${file.name}: the document is not editable.")
-                } else {
-                    ExtractVariableResult.Success(
-                        name = outcome.name,
-                        declarationText = outcome.declarationText,
-                        replacedRanges = outcome.replacedRanges,
-                        extraOccurrencesReplaced = outcome.extraCount,
-                        warnings = outcome.warnings,
-                    )
-                }
-            }
+        BloodRefactorText.applyEdits(project, "Extract Variable", file, plan.source, plan.edits)?.let {
+            return ExtractVariableResult.Failure(it)
         }
+        return ExtractVariableResult.Success(
+            name = plan.name,
+            declarationText = plan.declarationText,
+            replacedRanges = plan.replacedRanges,
+            extraOccurrencesReplaced = plan.replacedRanges.size - 1,
+            warnings = plan.warnings,
+            nameOffset = plan.nameOffset,
+        )
     }
 
     /** True when the selection is a valid expression that can be extracted. */
-    fun canExtract(file: PsiFile, selection: TextRange): Boolean {
-        if (!BloodRefactorText.isBloodFile(file)) return false
-        return ReadAction.compute<Boolean, RuntimeException> {
-            try {
-                val validated = BloodSelectionAnalyzer.validateExpression(file, selection)
-                // Run the full plan (without editing) so scope/collision errors disable the action too.
-                buildPlan(file, validated, null, false)
-                true
-            } catch (e: BloodExtractionException) {
-                false
-            }
-        }
-    }
+    fun canExtract(file: PsiFile, selection: TextRange): Boolean = suggestName(file, selection) != null
 
     /** Returns the name that [extractVariable] would choose for this selection, or null. */
     fun suggestName(file: PsiFile, selection: TextRange): String? {
         if (!BloodRefactorText.isBloodFile(file)) return null
-        return ReadAction.compute<String?, RuntimeException> {
-            try {
-                val validated = BloodSelectionAnalyzer.validateExpression(file, selection)
-                val insertion = insertionPoint(file, validated.block, validated.statement)
-                val candidate = chooseName(file, validated, insertion, null)
-                candidate
-            } catch (e: BloodExtractionException) {
-                null
-            }
-        }
-    }
-
-    private fun planOutcome(
-        file: PsiFile,
-        selection: TextRange,
-        name: String?,
-        replaceAdditional: Boolean,
-    ): PlanOutcome {
         return try {
-            val validated = BloodSelectionAnalyzer.validateExpression(file, selection)
-            val plan = buildPlan(file, validated, name, replaceAdditional)
-            PlanOutcome.Planned(
-                name = plan.name,
-                declarationText = plan.declarationText,
-                edits = plan.edits,
-                replacedRanges = plan.replacedRanges,
-                extraCount = plan.extraCount,
-                warnings = plan.warnings,
-            )
-        } catch (e: BloodExtractionException) {
-            PlanOutcome.Failure(e.message ?: "Cannot extract this selection.")
+            ReadAction.computeBlocking<String, RuntimeException> { buildPlan(file, selection, null, false).name }
+        } catch (_: BloodExtractionException) {
+            null
         }
     }
 
-    private class BuiltPlan(
-        val name: String,
-        val declarationText: String,
-        val edits: List<BloodTextEdit>,
-        val replacedRanges: List<TextRange>,
-        val extraCount: Int,
-        val warnings: List<String>,
-    )
-
-    private data class Insertion(
+    private class Insertion(
         val offset: Int,
         val indent: String,
         /** True when the `let` is inserted at the beginning of its own line. */
         val ownLine: Boolean,
     )
 
-    private fun insertionPoint(file: PsiFile, block: PsiElement, statement: BlockStatement): Insertion {
-        val text = file.text
-        val stmtStart = statement.startOffset
-        val lineStart = BloodRefactorText.lineStart(text, stmtStart)
-        val beforeOnLine = text.substring(lineStart, stmtStart)
-        if (beforeOnLine.isBlank()) {
-            return Insertion(offset = lineStart, indent = beforeOnLine, ownLine = true)
-        }
+    private fun insertionPoint(text: String, block: PsiElement, statement: BlockStatement): Insertion {
+        val lineStart = BloodRefactorText.lineStart(text, statement.startOffset)
+        val beforeOnLine = text.substring(lineStart, statement.startOffset)
+        if (beforeOnLine.isBlank()) return Insertion(lineStart, beforeOnLine, ownLine = true)
         // Inline block (`fn f() { a + b }`) or a statement after another statement on the same line.
         val lineIndent = BloodRefactorText.leadingIndentOfLine(text, block.textRange.startOffset)
-        return Insertion(offset = stmtStart, indent = lineIndent + "    ", ownLine = false)
+        return Insertion(statement.startOffset, "$lineIndent    ", ownLine = false)
     }
 
-    private fun buildPlan(
-        file: PsiFile,
-        validated: ValidatedExpression,
-        requestedName: String?,
-        replaceAdditional: Boolean,
-    ): BuiltPlan {
+    private fun buildPlan(file: PsiFile, selection: TextRange, requestedName: String?, replaceAdditional: Boolean): Plan {
+        val bloodFile = file as? BloodFile ?: throw BloodExtractionException("Extract Variable is only available for Blood files.")
+        val expressions = BloodExpressions(bloodFile)
+        val analyzer = BloodSelectionAnalyzer(file, expressions)
+        val validated = analyzer.validateExpression(selection)
+        analyzer.rejectChangedEvaluation(validated)
+        rejectInvisibleVariables(expressions, validated)
+
         val source = file.text
-        val block = validated.block
-        val statement = validated.statement
-        val insertion = insertionPoint(file, block, statement)
-        val text = source
-
-        // Every local the expression reads must be visible where the new `let` is inserted.
-        validateFreeVariableVisibility(file, validated)
-
-        val name = chooseName(file, validated, insertion, requestedName)
-        val declText = "let $name = ${validated.text}"
-        val insertionText = if (insertion.ownLine) {
-            "${insertion.indent}$declText\n"
-        } else {
-            "$declText\n${insertion.indent}"
-        }
+        val insertion = insertionPoint(source, validated.block, validated.statement)
+        val name = chooseName(expressions, validated, insertion, requestedName)
+        val annotation = requiredAnnotation(expressions, validated)?.let { ": $it" } ?: ""
+        val declaration = "let $name$annotation = ${validated.text}"
+        val insertedText = if (insertion.ownLine) "${insertion.indent}$declaration\n" else "$declaration\n${insertion.indent}"
 
         val edits = ArrayList<BloodTextEdit>()
-        val replaced = ArrayList<TextRange>()
-        edits.add(BloodTextEdit(TextRange(insertion.offset, insertion.offset), insertionText))
-        edits.add(BloodTextEdit(TextRange(validated.startOffset, validated.endOffset), name))
-        replaced.add(TextRange(validated.startOffset, validated.endOffset))
-
+        val replaced = arrayListOf(TextRange(validated.startOffset, validated.endOffset))
+        edits.add(BloodTextEdit(TextRange.from(insertion.offset, 0), insertedText))
+        edits.add(BloodExpressions.replacement(validated.node, name))
         val warnings = ArrayList<String>()
-        var extraCount = 0
         if (replaceAdditional) {
-            val extra = additionalOccurrences(
-                file = file,
-                block = block,
-                statement = statement,
-                expression = validated,
-                chosenName = name,
-                warnings = warnings,
-            )
-            for (range in extra) {
-                if (range.startOffset == validated.startOffset && range.endOffset == validated.endOffset) continue
-                edits.add(BloodTextEdit(range, name))
-                replaced.add(range)
-                extraCount++
+            for (occurrence in additionalOccurrences(file, expressions, analyzer, validated, name, warnings)) {
+                edits.add(BloodExpressions.replacement(occurrence, name))
+                replaced.add(occurrence.textRange)
             }
         }
-
-        return BuiltPlan(
-            name = name,
-            declarationText = declText,
-            edits = edits,
-            replacedRanges = replaced,
-            extraCount = extraCount,
-            warnings = warnings,
-        )
+        val nameOffset = insertion.offset + (if (insertion.ownLine) insertion.indent.length else 0) + "let ".length
+        return Plan(source, name, declaration, edits, replaced, warnings, nameOffset)
     }
 
-    private fun validateFreeVariableVisibility(file: PsiFile, validated: ValidatedExpression) {
-        val bloodFile = file as? BloodFile ?: return
-        val model = BloodFileModel.get(bloodFile)
-        val statement = validated.statement
+    /** Every local the expression reads must be the same binding where the `let` is inserted. */
+    private fun rejectInvisibleVariables(expressions: BloodExpressions, validated: ValidatedExpression) {
         for (free in validated.freeVariables) {
-            val atInsertion = model.resolveLocal(free.semanticName, statement.startOffset)
-            if (atInsertion == null || atInsertion.element !== free.bindingElement) {
+            if (expressions.model.resolveLocal(free.semanticName, validated.statement.startOffset)?.element !== free.bindingElement) {
                 throw BloodExtractionException(
                     "The expression uses `${free.semanticName}`, which is not visible where the `let` would be inserted. " +
-                        "Extract it inside the scope that binds `${free.semanticName}` instead."
+                        "Extract it inside the scope that binds `${free.semanticName}` instead.",
                 )
             }
         }
     }
 
+    /**
+     * A type for expressions that take theirs from the place they are written
+     * in (`[1, 2]`, `.None`, a slice bound to a `view`) and would mean something
+     * else, or nothing, in an unannotated `let`.
+     */
+    private fun requiredAnnotation(expressions: BloodExpressions, validated: ValidatedExpression): String? {
+        val node = validated.node
+        val leadingDot = generateSequence(node) { it.firstChild }.last().node.elementType === T.DOT
+        val byteString = node.node.elementType === T.LITERAL_EXPR && node.firstChild.node.elementType === T.BYTE_STRING
+        val list = node.node.elementType === T.LIST_EXPR
+        val slice = node.node.elementType === T.INDEX_EXPR && children(node).any { it.node.elementType === T.RANGE_EXPR }
+        val parent = node.parent
+        // `0` in `0..v.len()` gets its type from the other end only while it is written there.
+        val rangeEnd = parent.node.elementType === T.RANGE_EXPR && expressions.isUntypedLiteral(node)
+        if (!leadingDot && !byteString && !list && !slice && !rangeEnd) return null
+        if (parent.node.elementType === T.LET_DECL) {
+            // The binding that holds the value today says exactly what it is.
+            children(parent).getOrNull(1)?.let { BloodSignatures.declaredType(it) }?.let { return it }
+        }
+        val expected = expressions.expectedType(node)?.let { expressions.render(it, node.textRange.startOffset) }
+        if (slice) return null
+        if (expected != null) return expected
+        val typedList = list && children(node).filter { BloodExpressions.isExpression(it) }.let { items ->
+            items.isNotEmpty() && !expressions.isUntypedLiteral(items.first())
+        }
+        if (byteString || typedList) return null
+        throw BloodExtractionException(
+            "The type of `${BloodRefactorText.snippet(validated.text, 0, validated.text.length)}` comes from where it is written, " +
+                "and it could not be determined; bind it with an annotated `let` first.",
+        )
+    }
+
+    // ------------------------------------------------------------------
+    // Naming
+    // ------------------------------------------------------------------
+
     private fun chooseName(
-        file: PsiFile,
+        expressions: BloodExpressions,
         validated: ValidatedExpression,
         insertion: Insertion,
         requestedName: String?,
     ): String {
-        val bloodFile = file as? BloodFile
-        val model = bloodFile?.let { BloodFileModel.get(it) }
-        val localNamesInExpression = validated.freeVariables.map { it.semanticName }.toSet()
-        val topLevelNames = model?.topLevel?.map { it.name }?.toSet() ?: emptySet()
+        val model = expressions.model
+        // A new binding is visible in the rest of the block, so it must not take over any name used there.
+        val usedInBlock = BloodRefactorText.tokensIn(validated.block, insertion.offset, validated.block.textRange.endOffset)
+            .filter { it.type === T.IDENTIFIER && BloodRefactorText.prevSignificantLeaf(it.leaf)?.node?.elementType !== T.DOT }
+            .filter { it.leaf.parent is BloodReferenceExprImpl || BloodRefactorText.nextSignificantLeaf(it.leaf)?.node?.elementType !== T.COLON }
+            .mapTo(HashSet()) { it.semanticText }
+        val topLevelNames = model.topLevel.mapTo(HashSet()) { it.name }
         fun isUsed(candidate: String): Boolean {
-            val semantic = BloodRefactorText.semanticName(candidate)
-            if (semantic in topLevelNames) return true
-            if (model != null) {
-                if (model.resolveLocal(semantic, insertion.offset) != null) return true
-                if (model.resolveLocal(semantic, validated.startOffset) != null) {
-                    // A local binding named `candidate` is visible at the use site; choosing it
-                    // would shadow or reuse that binding, which is not what the user expects.
-                    return true
-                }
-                // Also avoid names that become visible right after the enclosing statement
-                // (for example `let x = <expr>` when extracting into a binding called `x`).
-                if (model.resolveLocal(semantic, validated.statement.endOffset) != null) return true
-            }
-            return false
+            val semantic = T.semanticName(candidate)
+            return semantic in topLevelNames || semantic in usedInBlock ||
+                listOf(insertion.offset, validated.startOffset, validated.statement.terminatedEndOffset)
+                    .any { model.resolveLocal(semantic, it) != null }
         }
         if (requestedName != null) {
             if (!BloodRefactorText.isValidIdentifier(requestedName)) {
                 throw BloodExtractionException(
-                    "`$requestedName` is not a valid Blood identifier. Use a letter or `_` followed by letters, digits or `_`, or a raw identifier such as `r#type`."
+                    "`$requestedName` is not a valid Blood identifier. Use a letter or `_` followed by letters, digits or `_`, or a raw identifier such as `r#type`.",
                 )
             }
             if (isUsed(requestedName)) {
-                throw BloodExtractionException(
-                    "A declaration named `$requestedName` is already visible here; choose another name."
-                )
+                throw BloodExtractionException("A declaration named `$requestedName` is already visible here; choose another name.")
             }
             return requestedName
         }
-
-        var base = suggestBaseName(validated, localNamesInExpression)
-        if (base.isEmpty() || !BloodRefactorText.isValidIdentifier(base)) base = "value"
-        var candidate = base
-        var suffix = 1
-        while (isUsed(candidate)) {
-            candidate = "${base}_$suffix"
-            suffix++
-        }
-        return candidate
+        val base = suggestBaseName(expressions, validated)
+        return generateSequence(0) { it + 1 }.map { if (it == 0) base else "${base}_$it" }.first { !isUsed(it) }
     }
 
-    private fun suggestBaseName(validated: ValidatedExpression, freeNames: Set<String>): String {
-        val tokens = validated.tokens
-        if (tokens.isEmpty()) return "value"
-        // A simple path (`name`, `value.field`, `a.b.c`): use its last identifier.
-        var allPath = true
-        var lastIdentifier: String? = null
-        for ((index, token) in tokens.withIndex()) {
-            if (index % 2 == 0) {
-                if (token.type !== T.IDENTIFIER) {
-                    allPath = false
-                    break
-                }
-                lastIdentifier = token.semanticText
-            } else {
-                if (token.type !== T.DOT) {
-                    allPath = false
-                    break
-                }
-            }
+    /** `l.qty` suggests `qty`, `compute(a)` suggests `compute_result`. */
+    private fun suggestBaseName(expressions: BloodExpressions, validated: ValidatedExpression): String {
+        val node = validated.node
+        val name = when (node.node.elementType) {
+            T.PATH_EXPR, T.FIELD_EXPR -> (children(node).last() as? BloodReferenceExprImpl)?.identifierText
+            T.CALL_EXPR -> expressions.calleeReference(node)?.let { "${it.identifierText}_result" }
+            else -> null
         }
-        if (allPath && tokens.size % 2 == 1 && lastIdentifier != null) {
-            val candidate = lastIdentifier
-            if (BloodRefactorText.isValidIdentifier(candidate) && candidate !in freeNames &&
-                candidate !in T.HARD_KEYWORDS
-            ) {
-                return candidate
-            }
-            return "value"
-        }
-        // A call expression: use the callee's last path segment plus `_result`.
-        var depth = 0
-        var firstParenIndex = -1
-        for ((index, token) in tokens.withIndex()) {
-            when (token.type) {
-                T.LPAREN -> {
-                    if (depth == 0) {
-                        firstParenIndex = index
-                        break
-                    }
-                    depth++
-                }
-                else -> {}
-            }
-        }
-        if (firstParenIndex > 0) {
-            val callee = tokens.subList(0, firstParenIndex)
-            var calleeAllPath = true
-            var calleeLast: String? = null
-            for ((index, token) in callee.withIndex()) {
-                if (index % 2 == 0) {
-                    if (token.type !== T.IDENTIFIER) {
-                        calleeAllPath = false
-                        break
-                    }
-                    calleeLast = token.semanticText
-                } else if (token.type !== T.DOT) {
-                    calleeAllPath = false
-                    break
-                }
-            }
-            if (calleeAllPath && callee.size % 2 == 1 && calleeLast != null) {
-                val candidate = "${calleeLast}_result"
-                if (BloodRefactorText.isValidIdentifier(candidate) && candidate !in freeNames) return candidate
-            }
-        }
-        return "value"
+        return name?.takeIf {
+            BloodRefactorText.isValidIdentifier(it) && validated.freeVariables.none { free -> free.semanticName == it }
+        } ?: "value"
     }
+
+    // ------------------------------------------------------------------
+    // Additional occurrences
+    // ------------------------------------------------------------------
 
     private fun additionalOccurrences(
         file: PsiFile,
-        block: PsiElement,
-        statement: BlockStatement,
-        expression: ValidatedExpression,
+        expressions: BloodExpressions,
+        analyzer: BloodSelectionAnalyzer,
+        validated: ValidatedExpression,
         chosenName: String,
         warnings: MutableList<String>,
-    ): List<TextRange> {
-        val bloodFile = file as? BloodFile ?: return emptyList()
-        val model = BloodFileModel.get(bloodFile)
-        val source = file.text
-        val exprText = expression.text
-        val semanticName = BloodRefactorText.semanticName(chosenName)
-        if (!isSideEffectFree(expression.tokens)) {
-            warnings.add("Additional identical occurrences were not replaced because `${BloodRefactorText.snippet(source, expression.startOffset, expression.endOffset)}` may have side effects.")
+    ): List<PsiElement> {
+        if (expressions.mayHaveSideEffects(validated.node)) {
+            warnings.add(
+                "Additional identical occurrences were not replaced because " +
+                    "`${BloodRefactorText.snippet(validated.text, 0, validated.text.length)}` may have side effects.",
+            )
             return emptyList()
         }
-        val blockEnd = block.textRange.endOffset
-        val searchStart = statement.startOffset
-        val result = ArrayList<TextRange>()
-        var pos = searchStart
-        while (pos < blockEnd) {
-            val found = source.indexOf(exprText, pos)
-            if (found < 0 || found + exprText.length > blockEnd) break
-            val end = found + exprText.length
-            pos = found + 1
-            if (found == expression.startOffset && end == expression.endOffset) continue
-            if (found < expression.endOffset && end > expression.startOffset) continue
-            if (!isSafeCandidate(file, block, model, found, end, exprText, expression, semanticName)) continue
-            result.add(TextRange(found, end))
-        }
-        return result
-    }
-
-    private fun isSafeCandidate(
-        file: PsiFile,
-        block: PsiElement,
-        model: BloodFileModel,
-        start: Int,
-        end: Int,
-        exprText: String,
-        expression: ValidatedExpression,
-        chosenName: String,
-    ): Boolean {
-        val source = file.text
-        if (start < 0 || end > source.length) return false
-        val startLeaf = file.findElementAt(start) ?: return false
-        val endLeaf = file.findElementAt(end - 1) ?: return false
-        if (startLeaf.textRange.startOffset != start) return false
-        if (endLeaf.textRange.endOffset != end) return false
-        val tokens = BloodRefactorText.tokensIn(file, start, end)
-        if (tokens.isEmpty() || tokens.any { it.isComment }) return false
-        if (tokens.any { BloodRefactorText.isInsideDeclarationName(it.leaf, file) }) return false
-        // Candidate must sit at the same block level (not in a nested block/closure/arm/while condition).
-        val candidateBlock = BloodSelectionAnalyzer.enclosingBlock(file, start, end) ?: return false
-        if (candidateBlock !== block) return false
-        val firstLeaf = tokens.first().leaf
-        BloodSelectionAnalyzer.nestedControlReason(firstLeaf, block)?.let { return false }
-        val prev = BloodRefactorText.prevSignificantLeaf(firstLeaf)
-        if (prev != null && prev.node?.elementType === T.DOT) return false
-        val next = BloodRefactorText.nextSignificantLeaf(tokens.last().leaf)
-        if (next != null) {
-            val nextType = next.node?.elementType
-            if (BloodTokenRules.isAssignmentOperator(nextType ?: T.BAD_CHARACTER)) return false
-            if (nextType === T.LPAREN && next.textRange.startOffset == end) return false
-            if (nextType === T.LT && next.textRange.startOffset == end) return false
-        }
-        // The new binding must not be shadowed at the candidate.
-        if (model.resolveLocal(chosenName, start) != null) return false
-        // Free local variables of the expression must bind to the same declarations at the candidate.
-        for (free in expression.freeVariables) {
-            val atCandidate = model.resolveLocal(free.semanticName, start)
-            if (atCandidate == null || atCandidate.element !== free.bindingElement) return false
-        }
-        // The candidate token text must equal the selected expression's token text.
-        val candidateText = source.substring(start, end)
-        if (candidateText != exprText) return false
-        return true
-    }
-
-    private fun isSideEffectFree(tokens: List<BloodToken>): Boolean {
-        val allowedTypes = setOf(
-            T.IDENTIFIER, T.INTEGER, T.FLOAT, T.CHAR, T.STRING, T.RAW_STRING, T.BLOCK_STRING,
-            T.BYTE_STRING, T.C_STRING, T.LPAREN, T.RPAREN, T.LBRACKET, T.RBRACKET, T.DOT,
-            T.PLUS, T.MINUS, T.STAR, T.SLASH, T.PERCENT, T.AMP, T.AMPAMP, T.PIPE, T.PIPE_PIPE,
-            T.CARET, T.SHL, T.SHR, T.EQEQ, T.NEQ, T.LT, T.LE, T.GT, T.GE, T.BANG, T.TILDE,
-        ) + BloodTokenRules.STRING_PIECE_TYPES
-        for (i in tokens.indices) {
-            val token = tokens[i]
-            if (token.isComment) return false
-            if (token.type === T.KEYWORD) {
-                if (token.text !in setOf("true", "false", "self", "Self")) return false
-                continue
+        val block = validated.block
+        val changedAt = firstChangeOf(expressions, validated)
+        return PsiTreeUtil.collectElements(block) {
+            it.node.elementType === validated.node.node.elementType && it.textRange.startOffset >= validated.statement.startOffset &&
+                it !== validated.node && it.textMatches(validated.text) && it.textRange.endOffset <= changedAt
+        }.filter { candidate ->
+            // Only values in this block itself: nested scopes may rebind names or run repeatedly.
+            val range = candidate.textRange
+            if (analyzer.enclosingBlock(range) !== block || expressions.model.resolveLocal(T.semanticName(chosenName), range.startOffset) != null) {
+                return@filter false
             }
-            if (token.type !in allowedTypes) return false
-            if (BloodRefactorText.isInsideContextualKeyword(token.leaf)) return false
-            if (token.type === T.IDENTIFIER) {
-                // A call (including generic calls) may have side effects.
-                val next = BloodRefactorText.nextSignificantLeaf(token.leaf)
-                if (next != null) {
-                    val nextType = next.node?.elementType
-                    if ((nextType === T.LPAREN || nextType === T.LT) &&
-                        next.textRange.startOffset == token.endOffset
-                    ) return false
-                }
+            try {
+                val occurrence = analyzer.validateExpression(range)
+                occurrence.freeVariables.all { free ->
+                    validated.freeVariables.any { it.semanticName == free.semanticName && it.bindingElement === free.bindingElement }
+                } && occurrence.node.textRange == range && !isConditional(candidate, block)
+            } catch (_: BloodExtractionException) {
+                false
             }
         }
-        return true
+    }
+
+    private fun isConditional(candidate: PsiElement, block: PsiElement): Boolean =
+        generateSequence(candidate.parent) { it.parent }.takeWhile { it !== block }
+            .any { it.node.elementType in setOf(T.CLOSURE, T.MATCH_ARM, T.CATCH_ARM, T.WHILE_EXPR, T.COMPREHENSION_EXPR) }
+
+    /** Offset from which a local that the expression reads may hold another value. */
+    private fun firstChangeOf(expressions: BloodExpressions, validated: ValidatedExpression): Int {
+        val bindings = validated.freeVariables.mapTo(HashSet()) { it.bindingElement }
+        return BloodExpressions.references(validated.block)
+            .filter { it.textRange.startOffset >= validated.statement.startOffset && it.reference.resolve() in bindings }
+            .filter { reference ->
+                val use = expressions.placeUse(reference)
+                use.mode === BloodAccessMode.MUT ||
+                    use.isReceiver && use.mode === BloodAccessMode.UNKNOWN && !expressions.isCopy(use.receiverType)
+            }
+            .minOfOrNull { it.textRange.startOffset } ?: Int.MAX_VALUE
     }
 }

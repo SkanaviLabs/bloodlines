@@ -1,163 +1,140 @@
 package org.bloodlang.intellij.semantics
 
-import com.intellij.psi.PsiFile
+import com.intellij.psi.PsiElement
+import org.bloodlang.intellij.BloodTypes as T
+import org.bloodlang.intellij.index.BloodDeclarationSelector
+import org.bloodlang.intellij.psi.BloodFile
+import org.bloodlang.intellij.psi.BloodNamedElementImpl
 import org.bloodlang.intellij.resolve.BloodFileModel
 import org.bloodlang.intellij.resolve.BloodProjectIndex
 import org.bloodlang.intellij.resolve.BloodTopLevelDecl
-import org.bloodlang.intellij.psi.BloodFile
-import org.bloodlang.intellij.psi.BloodNamedElementImpl
 
 /**
- * Name-lookup rules shared by the resolver and the semantic inference engine.
+ * Name lookup shared by the resolver, type syntax and the inference engine.
  *
- * These are the same disambiguation rules the plugin has always used:
- * same-file declarations win, ambiguous public cross-file declarations do not
- * resolve, private qualified items are only visible from their declaring file,
- * and companions are keyed by `namespace.Owner.name`.
+ * A dotted name is tried longest prefix first. Each prefix is read relative to
+ * the namespace in effect, then as an absolute path; parent namespaces are never
+ * searched, and a `std.` path is always absolute. A bare name inside a companion
+ * (`fn Line.total`) also sees its siblings (`Line.price`). Which of several
+ * declarations of one key wins is decided by [BloodDeclarationSelector] alone.
  */
 internal object BloodLookup {
+
+    /** A declaration named by the first [consumed] segments of a dotted name. */
+    class HeadHit(val decl: BloodTopLevelDecl, val consumed: Int)
 
     fun qualify(namespace: String, name: String): String =
         if (namespace.isEmpty()) name else "$namespace.$name"
 
-    fun topLevelByQualified(
+    private fun topLevelByQualified(
         qualified: String,
-        file: BloodFile,
         model: BloodFileModel,
         snapshot: BloodProjectIndex.Snapshot?,
     ): List<BloodTopLevelDecl> {
-        val result = ArrayList<BloodTopLevelDecl>()
-        snapshot?.byQualifiedName?.get(qualified)?.let { result.addAll(it) }
-        model.topLevelByQualifiedName[qualified]?.forEach { decl ->
-            if (result.none { it.element === decl.element }) result.add(decl)
-        }
-        return result
+        // The reference file's own model is always merged, so names resolve in a
+        // file the project index does not cover.
+        val indexed = snapshot?.byQualifiedName?.get(qualified).orEmpty()
+        val local = model.topLevelByQualifiedName[qualified].orEmpty()
+        if (local.isEmpty()) return indexed
+        if (indexed.isEmpty()) return local
+        return indexed + local.filter { decl -> indexed.none { it.element === decl.element } }
     }
 
-    fun pickSameNamespace(candidates: List<BloodTopLevelDecl>, file: PsiFile): BloodTopLevelDecl? {
-        if (candidates.isEmpty()) return null
-        val sameFile = candidates.filter { it.file === file }
-        if (sameFile.size == 1) return sameFile[0]
-        if (sameFile.size > 1) return null
-        val public = candidates.filter { it.isPublic }
-        if (public.size == 1) return public[0]
-        if (public.size > 1) return null
-        return if (candidates.size == 1) candidates[0] else null
-    }
-
-    fun pickQualified(candidates: List<BloodTopLevelDecl>, file: PsiFile): BloodTopLevelDecl? {
-        if (candidates.isEmpty()) return null
-        val public = candidates.filter { it.isPublic }
-        if (public.size == 1) return public[0]
-        if (public.size > 1) {
-            val sameFile = public.filter { it.file === file }
-            return if (sameFile.size == 1) sameFile[0] else null
-        }
-        val sameFile = candidates.filter { it.file === file }
-        return if (sameFile.size == 1) sameFile[0] else null
-    }
-
-    fun pickCompanionDecl(candidates: List<BloodTopLevelDecl>, refFile: PsiFile): BloodTopLevelDecl? {
-        if (candidates.isEmpty()) return null
-        val sameRefFile = candidates.filter { it.file === refFile }
-        if (sameRefFile.size == 1) return sameRefFile[0]
-        if (sameRefFile.size > 1) {
-            val public = sameRefFile.filter { it.isPublic }
-            if (public.size == 1) return public[0]
-            return null
-        }
-        val visible = candidates.filter { it.isPublic || it.file === refFile }
-        val public = visible.filter { it.isPublic }
-        if (public.size == 1) return public[0]
-        if (public.size > 1) return null
-        return if (visible.size == 1) visible[0] else null
-    }
-
-    fun ownerMatches(ownerSegments: List<String>, typeName: String, typeNamespace: String): Boolean {
-        if (ownerSegments.isEmpty()) return false
-        if (ownerSegments.size == 1) return ownerSegments[0] == typeName
-        if (ownerSegments.last() != typeName) return false
-        val prefix = ownerSegments.dropLast(1).joinToString(".")
-        return prefix == typeNamespace
-    }
-
-    /** Namespace of a declaration, derived from its own file's model. */
-    fun namespaceOf(element: com.intellij.psi.PsiElement): String {
-        val file = element.containingFile as? BloodFile ?: return ""
-        return BloodFileModel.get(file).namespaceAt(element.textRange.startOffset)
-    }
-
-    /** Canonical key for a top-level type-like declaration (`namespace[.Owner].name`). */
-    fun declKey(decl: BloodNamedElementImpl): String {
-        val name = decl.semanticName ?: return ""
-        val owners = decl.ownerSegments
-        val prefix = if (owners.isEmpty()) name else owners.joinToString(".") + "." + name
-        return qualify(namespaceOf(decl), prefix)
-    }
-
-    fun sameNamespaceLookup(
-        name: String,
-        offset: Int,
-        file: BloodFile,
-        model: BloodFileModel,
-        snapshot: BloodProjectIndex.Snapshot?,
-    ): BloodTopLevelDecl? {
-        val namespace = model.namespaceAt(offset)
-        return pickSameNamespace(topLevelByQualified(qualify(namespace, name), file, model, snapshot), file)
-    }
-
-    fun qualifiedLookup(
-        qualified: String,
-        file: BloodFile,
-        model: BloodFileModel,
-        snapshot: BloodProjectIndex.Snapshot?,
-    ): BloodTopLevelDecl? = pickQualified(topLevelByQualified(qualified, file, model, snapshot), file)
-
-    /**
-     * All top-level companion declarations owned by [targetDecl] with the given
-     * member name (same namespace and matching owner path), before visibility
-     * filtering.
-     */
-    fun companionsForType(
-        targetDecl: BloodNamedElementImpl,
-        memberName: String,
-        refFile: BloodFile,
-        refModel: BloodFileModel,
-        snapshot: BloodProjectIndex.Snapshot?,
-    ): List<BloodTopLevelDecl> {
-        val targetName = targetDecl.semanticName ?: return emptyList()
-        val targetFile = targetDecl.containingFile as? BloodFile ?: return emptyList()
-        val targetNamespace = namespaceOf(targetDecl)
-        val candidates = ArrayList<BloodTopLevelDecl>()
-        snapshot?.byName?.get(memberName)?.let { candidates.addAll(it) }
-        refModel.topLevel.filter { it.name == memberName }.forEach { decl ->
-            if (candidates.none { it.element === decl.element }) candidates.add(decl)
-        }
-        val targetModel = BloodFileModel.get(targetFile)
-        targetModel.topLevel.filter { it.name == memberName }.forEach { decl ->
-            if (candidates.none { it.element === decl.element }) candidates.add(decl)
-        }
-        return candidates.filter { decl ->
-            decl.namespace == targetNamespace && ownerMatches(decl.ownerSegments, targetName, targetNamespace)
-        }
-    }
-
-    /**
-     * Type resolution for a named type path in type position. Single segment
-     * names resolve in the lexical namespace of the declaring file; dotted
-     * paths resolve as an absolute qualified name (`shop.Line`).
-     */
-    fun resolveTypePath(
+    /** Resolves the longest prefix of [segments] that names a declaration visible at [offset]. */
+    fun resolveHead(
         segments: List<String>,
         offset: Int,
         file: BloodFile,
         model: BloodFileModel,
         snapshot: BloodProjectIndex.Snapshot?,
-    ): BloodTopLevelDecl? {
-        if (segments.isEmpty()) return null
-        if (segments.size == 1) {
-            return sameNamespaceLookup(segments[0], offset, file, model, snapshot)
+    ): HeadHit? {
+        for (length in segments.size downTo 1) {
+            val decl = resolvePrefix(segments, length, offset, file, model, snapshot) ?: continue
+            // Report the owner of a companion (`Line` in `Line.total`), so that the owner segment
+            // resolves too and the companion is reached as its member.
+            if (length > 1 && decl.ownerSegments.isNotEmpty()) {
+                val owner = resolvePrefix(segments, length - 1, offset, file, model, snapshot)
+                if (owner != null && owner.kind in T.TYPE_LIKE_KINDS) return HeadHit(owner, length - 1)
+            }
+            return HeadHit(decl, length)
         }
-        return qualifiedLookup(segments.joinToString("."), file, model, snapshot)
+        return null
+    }
+
+    /** Resolves the whole dotted name [segments] to one declaration. */
+    fun resolvePath(
+        segments: List<String>,
+        offset: Int,
+        file: BloodFile,
+        model: BloodFileModel,
+        snapshot: BloodProjectIndex.Snapshot?,
+    ): BloodTopLevelDecl? =
+        if (segments.isEmpty()) null else resolvePrefix(segments, segments.size, offset, file, model, snapshot)
+
+    private fun resolvePrefix(
+        segments: List<String>,
+        length: Int,
+        offset: Int,
+        file: BloodFile,
+        model: BloodFileModel,
+        snapshot: BloodProjectIndex.Snapshot?,
+    ): BloodTopLevelDecl? {
+        val head = if (length == 1) segments[0] else segments.subList(0, length).joinToString(".")
+        val absoluteOnly = segments.size > 1 && segments[0] == "std"
+        val namespace = model.namespaceAt(offset)
+        if (!absoluteOnly) {
+            val relative = topLevelByQualified(qualify(namespace, head), model, snapshot)
+            if (length == 1) {
+                BloodDeclarationSelector.selectSameNamespace(relative, file).selected?.let { return it }
+                val enclosing = model.topLevelAt(offset)
+                if (enclosing != null && enclosing.isPublic && enclosing.bindingNamespace != namespace) {
+                    val siblings = topLevelByQualified(qualify(enclosing.bindingNamespace, head), model, snapshot)
+                    BloodDeclarationSelector.selectCompanion(siblings, file).selected?.let { return it }
+                }
+            } else {
+                BloodDeclarationSelector.selectQualified(relative, file).selected?.let { return it }
+            }
+            if (namespace.isEmpty()) return null
+        }
+        val absolute = topLevelByQualified(head, model, snapshot)
+        return BloodDeclarationSelector.selectQualified(absolute, file).selected
+    }
+
+    /** Declarations bound directly under [owner] with the given name, before visibility filtering. */
+    fun companionsForType(
+        owner: BloodNamedElementImpl,
+        memberName: String,
+        refModel: BloodFileModel,
+        snapshot: BloodProjectIndex.Snapshot?,
+    ): List<BloodTopLevelDecl> {
+        val key = declKey(owner)
+        if (key.isEmpty()) return emptyList()
+        val companionKey = "$key.$memberName"
+        val candidates = topLevelByQualified(companionKey, refModel, snapshot)
+        val ownerFile = owner.containingFile as? BloodFile ?: return candidates
+        val declaredWithOwner = BloodFileModel.get(ownerFile).topLevelByQualifiedName[companionKey].orEmpty()
+        return candidates + declaredWithOwner.filter { decl -> candidates.none { it.element === decl.element } }
+    }
+
+    /** The declaration of the type that companion [fn] belongs to. */
+    fun companionOwner(
+        fn: BloodNamedElementImpl,
+        file: BloodFile,
+        snapshot: BloodProjectIndex.Snapshot?,
+    ): BloodTopLevelDecl? {
+        val model = BloodFileModel.get(file)
+        val decl = model.topLevelAt(fn.textRange.startOffset) ?: return null
+        val candidates = topLevelByQualified(decl.bindingNamespace, model, snapshot)
+        return BloodDeclarationSelector.selectSameNamespace(candidates, file).selected
+    }
+
+    fun pickCompanion(candidates: List<BloodTopLevelDecl>, refFile: BloodFile): BloodTopLevelDecl? =
+        BloodDeclarationSelector.selectCompanion(candidates, refFile).selected
+
+    /** The key a top-level declaration is bound under (`namespace[.Owner].name`). */
+    fun declKey(decl: PsiElement): String {
+        val file = decl.containingFile as? BloodFile ?: return ""
+        return BloodFileModel.get(file).topLevelAt(decl.textRange.startOffset)
+            ?.takeIf { it.element === decl }?.qualifiedName.orEmpty()
     }
 }

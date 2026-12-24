@@ -492,7 +492,7 @@ class BloodExtractFunctionTest : BloodLightTestCase() {
         val (result, _) = extract(
             """
             struct Line { qty: u64 }
-            impl Line {
+            impl Doubles for Line {
                 fn doubled(x: u64) -> u64 {
                     let r = <selection>x * 2</selection>
                     r
@@ -504,20 +504,19 @@ class BloodExtractFunctionTest : BloodLightTestCase() {
         assertEquals("extracted", ok.qualifiedName)
         assertEquals("extracted(x)", ok.callText)
         assertTrue("A free function is generated after the impl", ok.functionText.startsWith("fn extracted(x: u64)"))
-        // The right operand is an unsuffixed literal, so the return type is not guessed.
-        assertEquals(null, ok.returnType)
-        assertTrue(ok.warnings.any { it.contains("return type") })
+        // The unsuffixed literal takes the type of the other operand.
+        assertEquals("u64", ok.returnType)
         myFixture.checkResult(
             """
             struct Line { qty: u64 }
-            impl Line {
+            impl Doubles for Line {
                 fn doubled(x: u64) -> u64 {
                     let r = extracted(x)
                     r
                 }
             }
 
-            fn extracted(x: u64) {
+            fn extracted(x: u64) -> u64 {
                 x * 2
             }
             """.trimIndent(),

@@ -111,7 +111,11 @@ class BloodRefactoringRegistrationTest : BloodLightTestCase() {
 
         assertTrue(
             "Rename capability must be preserved for named declarations",
-            provider.isInplaceRenameAvailable(declaration!!, null),
+            provider.isMemberInplaceRenameAvailable(declaration!!, null),
+        )
+        assertFalse(
+            "The in-place rename that skips the rename processor must stay off",
+            provider.isInplaceRenameAvailable(declaration, null),
         )
         assertTrue(
             "Safe Delete must be offered for declarations handled by BloodSafeDeleteProcessor",

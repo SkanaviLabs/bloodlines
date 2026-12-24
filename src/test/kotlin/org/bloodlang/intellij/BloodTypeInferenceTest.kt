@@ -837,7 +837,7 @@ class BloodTypeInferenceTest : BloodLightTestCase() {
         assertBindingType("tag", "str")
         assertBindingType("a", "u64")
         assertBindingType("b", "str")
-        assertNoErrors(file)
+        assertErrors(file, "a parameter is a single name", "a parameter is a single name")
     }
 
     // ------------------------------------------------------------------
@@ -1078,7 +1078,7 @@ class BloodTypeInferenceTest : BloodLightTestCase() {
             """.trimIndent(),
         )
         assertBindingType("big", "u64")
-        assertNoErrors(file)
+        assertErrors(file, "the names of a row go in braces")
     }
 
     fun testFailLeadingDotExpectedFromFailsClause() {

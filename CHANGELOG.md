@@ -1,0 +1,56 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [Unreleased]
+
+### Added
+
+- Code completion for names in scope, namespace declarations, members after `.`, leading-dot variants of the
+  expected type, struct-literal and pattern field labels, and keywords where the grammar accepts them. It also
+  works while the IDE is indexing.
+- Matching and automatic pairing of `()`, `[]`, `{}`, `${}` and `"`, inside strings and interpolation holes too.
+- Code folding for bodies, member lists, runs of doc comments and block strings.
+- Structure view, breadcrumbs and icons for declarations.
+- Go to Class and Go to Symbol.
+- Indentation on Enter and for a closing bracket typed on its own line, and continuation of `///` comments.
+  Token spacing and string content are never changed.
+- Errors for string, byte string, C string and character escapes that the compiler refuses.
+- Continuous integration that tests, builds and verifies the plugin.
+- An opt-in test that parses a checkout of the Blood repository (`BLOOD_CORPUS`).
+
+### Changed
+
+- The parser was rewritten against the Blood 0.0.21 grammar. All 5,959 files of the official repository parse
+  without errors; before, about half of the files checked reported false ones, including `package.blood`.
+- Syntax that Blood refuses is now reported, for example destructuring parameters, `self` parameters, inherent
+  `impl` blocks and constants without a type.
+- A package may declare each name once, whatever its kind or visibility. Duplicates were only reported when
+  kind and visibility matched.
+- Files in directories such as `build` and `generated` are indexed unless the IDE excludes them.
+
+### Fixed
+
+- Parsing time no longer grows quadratically inside `if`, `while`, `for` and `match` bodies.
+- An unfinished type such as `Vec<` no longer hides the declarations after it.
+- Stack overflows on cyclic constants and type aliases, and exponential inference on chained calls.
+- Nested patterns, type aliases, map and call types, and fields and methods with the same name resolve correctly.
+- Methods from another file's `impl` resolve while the IDE is indexing, and files moved out of the project
+  no longer resolve.
+- Rename expands shorthand fields, renames an operation with its implementations, and reports conflicts.
+- Extract Variable and Extract Function refuse selections that would change what the code does, and write
+  inferred types and `needs`/`fails` clauses.
+- Safe Delete checks call sites and implementations, keeps side effects, and refuses while the IDE is indexing.
+
+## [0.1.0]
+
+### Added
+
+- Syntax highlighting with a color settings page, including interpolation holes and contextual keywords.
+- Expression parser with syntax diagnostics and error recovery.
+- Go to Declaration backed by native type inference, Find Usages and Rename.
+- Safe Delete, Extract Variable and Extract Function.
+- Diagnostics for duplicate top-level declarations.
+- Line commenting.

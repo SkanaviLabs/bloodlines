@@ -23,20 +23,20 @@ class BloodTopLevelDecl(
     val kind: IElementType,
     val isPrivate: Boolean,
     val file: PsiFile,
+    /** True when [ownerSegments] spell the full path (`fn shop.Line.total` declares `shop.Line.total` in any namespace). */
+    val isAbsolutePath: Boolean = false,
 ) {
-    /** Semantic name for a free declaration (`total`), `owner.name` for companions (`Line.total`). */
-    val qualifiedName: String
-        get() = buildString {
-            if (namespace.isNotEmpty()) {
-                append(namespace)
-                append('.')
-            }
-            for (owner in ownerSegments) {
-                append(owner)
-                append('.')
-            }
-            append(name)
+    /** The path this declaration's name is bound under: `shop` for `Line`, `shop.Line` for `fn Line.total`. */
+    val bindingNamespace: String = buildString {
+        if (!isAbsolutePath) append(namespace)
+        for (owner in ownerSegments) {
+            if (isNotEmpty()) append('.')
+            append(owner)
         }
+    }
+
+    /** The one key a package may declare once, whatever the kind or visibility. */
+    val qualifiedName: String = if (bindingNamespace.isEmpty()) name else "$bindingNamespace.$name"
     val isPublic: Boolean get() = !isPrivate
 }
 
@@ -120,6 +120,22 @@ class BloodFileModel private constructor(
     fun member(owner: BloodNamedElementImpl, name: String): BloodNamedElementImpl? =
         membersOwnedBy(owner).firstOrNull { it.name == name }?.element
 
+    /** The top-level declaration whose text contains [offset], if any. */
+    fun topLevelAt(offset: Int): BloodTopLevelDecl? {
+        var low = 0
+        var high = topLevel.size - 1
+        while (low <= high) {
+            val middle = (low + high) ushr 1
+            val range = topLevel[middle].element.textRange
+            when {
+                offset < range.startOffset -> high = middle - 1
+                offset >= range.endOffset -> low = middle + 1
+                else -> return topLevel[middle]
+            }
+        }
+        return null
+    }
+
     /** Namespace active at [offset]: the last `namespace` directive starting at or before it. */
     fun namespaceAt(offset: Int): String {
         var result = ""
@@ -198,7 +214,7 @@ class BloodFileModel private constructor(
             }
 
             // Pass 2: declarations, members and lexical bindings.
-            val topLevel = ArrayList<BloodTopLevelDecl>()
+            val topLevelElements = ArrayList<BloodNamedElementImpl>()
             val memberElements = ArrayList<BloodNamedElementImpl>()
             val locals = HashMap<String, MutableList<BloodLocalBinding>>()
 
@@ -207,17 +223,7 @@ class BloodFileModel private constructor(
                     val name = element.semanticName
                     if (name != null) {
                         if (element.isTopLevelKind) {
-                            topLevel.add(
-                                BloodTopLevelDecl(
-                                    element = element,
-                                    name = name,
-                                    namespace = namespaceAt(element.textRange.startOffset),
-                                    ownerSegments = ownerSegments(element),
-                                    kind = element.kind,
-                                    isPrivate = hasDirectContextual(element, "priv"),
-                                    file = file,
-                                )
-                            )
+                            topLevelElements.add(element)
                         } else if (element.isMemberDeclaration) {
                             memberElements.add(element)
                         } else if (element.kind === T.PARAM || element.kind === T.TYPE_PARAM || element.kind === T.BINDER) {
@@ -244,6 +250,7 @@ class BloodFileModel private constructor(
                 }
             }
             visit(file)
+            val topLevel = topLevelDeclarations(file, topLevelElements, ::namespaceAt)
 
             val topByQualified = HashMap<String, MutableList<BloodTopLevelDecl>>()
             for (decl in topLevel) {
@@ -290,6 +297,38 @@ class BloodFileModel private constructor(
             )
         }
 
+        /**
+         * An uppercase owner (`fn Line.total`) binds in the lexical namespace. A lowercase owner
+         * (`fn std.u8.min`) is an absolute path, unless it names a type of the same file and namespace.
+         */
+        private fun topLevelDeclarations(
+            file: BloodFile,
+            elements: List<BloodNamedElementImpl>,
+            namespaceAt: (Int) -> String,
+        ): List<BloodTopLevelDecl> {
+            fun path(namespace: String, segments: List<String>) = namespace to segments.joinToString(".")
+            val localTypes = elements.filter { it.kind in T.TYPE_LIKE_KINDS }.mapTo(HashSet()) {
+                path(namespaceAt(it.textRange.startOffset), it.ownerSegments + it.semanticName.orEmpty())
+            }
+            return elements.mapNotNull { element ->
+                val name = element.semanticName ?: return@mapNotNull null
+                val namespace = namespaceAt(element.textRange.startOffset)
+                val owners = element.ownerSegments
+                BloodTopLevelDecl(
+                    element = element,
+                    name = name,
+                    namespace = namespace,
+                    ownerSegments = owners,
+                    kind = element.kind,
+                    isPrivate = element.isPrivateDeclaration,
+                    file = file,
+                    isAbsolutePath = owners.isNotEmpty() &&
+                        !owners[0].first().isUpperCase() &&
+                        path(namespace, owners) !in localTypes,
+                )
+            }
+        }
+
         private fun qualifiedMemberName(
             element: BloodNamedElementImpl,
             name: String,
@@ -318,29 +357,6 @@ class BloodFileModel private constructor(
                 }
                 append(name)
             }
-        }
-
-        /** Direct `REFERENCE_EXPR` children before the declared name (owner path of companions). */
-        private fun ownerSegments(named: BloodNamedElementImpl): List<String> {
-            val nameNode = named.node.findChildByType(T.NAME) ?: return emptyList()
-            val result = ArrayList<String>()
-            var child = named.node.firstChildNode
-            while (child != null && child !== nameNode) {
-                if (child.elementType === T.REFERENCE_EXPR) {
-                    result.add(T.semanticName(child.text))
-                }
-                child = child.treeNext
-            }
-            return result
-        }
-
-        private fun hasDirectContextual(named: BloodNamedElementImpl, word: String): Boolean {
-            var child = named.node.firstChildNode
-            while (child != null) {
-                if (child.elementType === T.CONTEXTUAL_KEYWORD && child.text == word) return true
-                child = child.treeNext
-            }
-            return false
         }
 
         private fun visibleRange(named: BloodNamedElementImpl): Pair<Int, Int>? {
@@ -502,13 +518,4 @@ class BloodFileModel private constructor(
             return null
         }
     }
-}
-
-/** Returns the cached [BloodFileModel] for a Blood file. */
-val BloodFile.model: BloodFileModel get() = BloodFileModel.get(this)
-
-/** Namespace of a top-level declaration, derived from its file model. */
-internal fun namespaceOf(element: PsiElement): String {
-    val file = element.containingFile as? BloodFile ?: return ""
-    return BloodFileModel.get(file).namespaceAt(element.textRange.startOffset)
 }

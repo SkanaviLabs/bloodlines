@@ -1,85 +1,75 @@
 package org.bloodlang.intellij.refactoring.extract
 
+import com.intellij.codeInsight.hint.HintManager
 import com.intellij.openapi.actionSystem.DataContext
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.editor.Editor
+import com.intellij.openapi.editor.ScrollType
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.util.TextRange
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
-import org.bloodlang.intellij.refactoring.extract.ExtractFunctionResult
-import org.bloodlang.intellij.refactoring.extract.ExtractVariableResult
+import com.intellij.psi.util.PsiTreeUtil
+import com.intellij.refactoring.RefactoringActionHandler
+import com.intellij.refactoring.rename.inplace.MemberInplaceRenameHandler
+import com.intellij.refactoring.util.CommonRefactoringUtil
+import org.bloodlang.intellij.psi.BloodNamedElementImpl
 
 /** Current selection or caret range in an editor. */
-internal fun editorSelectionRange(editor: Editor): TextRange {
-    val model = editor.selectionModel
-    return TextRange(model.selectionStart.coerceAtMost(model.selectionEnd), model.selectionEnd.coerceAtLeast(model.selectionStart))
-}
+internal fun editorSelectionRange(editor: Editor): TextRange =
+    TextRange(editor.selectionModel.selectionStart, editor.selectionModel.selectionEnd)
 
 /**
- * Refactoring action handler for Blood Extract Variable.
- *
- * Registered through `RefactoringSupportProvider.getIntroduceVariableHandler()`
- * and used by the Blood-specific editor action. All work is delegated to the
- * headless [BloodExtractVariableProcessor].
+ * Editor side of an extraction: runs the headless processor, reports refusals
+ * and warnings at the caret, and starts an in-place rename of the new name.
  */
-class BloodIntroduceVariableHandler : com.intellij.refactoring.RefactoringActionHandler {
+abstract class BloodExtractHandler(private val title: String) : RefactoringActionHandler {
+
+    /** What happened: the reason for a refusal, or where the new name is. */
+    protected class Outcome(val refusal: String?, val nameOffset: Int = 0, val warnings: List<String> = emptyList())
+
+    protected abstract fun extract(project: Project, file: PsiFile, selection: TextRange): Outcome
 
     override fun invoke(project: Project, editor: Editor?, file: PsiFile?, dataContext: DataContext?) {
         if (editor == null || file == null) {
-            Messages.showErrorDialog(project, "Open a Blood file and place the caret on an expression.", "Extract Variable (Blood)")
+            CommonRefactoringUtil.showErrorHint(project, editor, "Open a Blood file and select the code to extract.", title, null)
             return
         }
-        if (!BloodRefactorText.isBloodFile(file)) {
-            Messages.showErrorDialog(project, "Extract Variable (Blood) is only available in Blood files.", "Extract Variable (Blood)")
+        val outcome = extract(project, file, editorSelectionRange(editor))
+        if (outcome.refusal != null) {
+            CommonRefactoringUtil.showErrorHint(project, editor, outcome.refusal, title, null)
             return
         }
-        val processor = BloodExtractVariableProcessor(project)
-        val result = processor.extractVariable(file, editorSelectionRange(editor))
-        if (result is ExtractVariableResult.Failure) {
-            Messages.showErrorDialog(project, result.message, "Extract Variable (Blood)")
+        editor.selectionModel.removeSelection()
+        editor.caretModel.moveToOffset(outcome.nameOffset)
+        editor.scrollingModel.scrollToCaret(ScrollType.MAKE_VISIBLE)
+        if (outcome.warnings.isNotEmpty()) {
+            HintManager.getInstance().showInformationHint(editor, outcome.warnings.joinToString("<br>"))
         }
+        if (ApplicationManager.getApplication().isUnitTestMode) return
+        val declaration = PsiTreeUtil.getParentOfType(file.findElementAt(outcome.nameOffset), BloodNamedElementImpl::class.java)
+        if (declaration != null) MemberInplaceRenameHandler().doRename(declaration, editor, dataContext)
     }
 
     override fun invoke(project: Project, elements: Array<out PsiElement>, dataContext: DataContext?) {
-        Messages.showErrorDialog(
-            project,
-            "Extract Variable (Blood) requires an editor selection of a Blood expression.",
-            "Extract Variable (Blood)",
-        )
+        CommonRefactoringUtil.showErrorHint(project, null, "$title needs a selection in a Blood editor.", title, null)
     }
 }
 
-/**
- * Refactoring action handler for Blood Extract Function.
- *
- * Registered through `RefactoringSupportProvider.getExtractMethodHandler()`
- * and used by the Blood-specific editor action. All work is delegated to the
- * headless [BloodExtractFunctionProcessor].
- */
-class BloodExtractFunctionHandler : com.intellij.refactoring.RefactoringActionHandler {
+/** Extract Variable, also registered as the platform's Introduce Variable for Blood. */
+class BloodIntroduceVariableHandler : BloodExtractHandler("Extract Variable (Blood)") {
+    override fun extract(project: Project, file: PsiFile, selection: TextRange): Outcome =
+        when (val result = BloodExtractVariableProcessor(project).extractVariable(file, selection)) {
+            is ExtractVariableResult.Failure -> Outcome(result.message)
+            is ExtractVariableResult.Success -> Outcome(null, result.nameOffset, result.warnings)
+        }
+}
 
-    override fun invoke(project: Project, editor: Editor?, file: PsiFile?, dataContext: DataContext?) {
-        if (editor == null || file == null) {
-            Messages.showErrorDialog(project, "Open a Blood file and select an expression or complete statements.", "Extract Function (Blood)")
-            return
+/** Extract Function, also registered as the platform's Extract Method for Blood. */
+class BloodExtractFunctionHandler : BloodExtractHandler("Extract Function (Blood)") {
+    override fun extract(project: Project, file: PsiFile, selection: TextRange): Outcome =
+        when (val result = BloodExtractFunctionProcessor(project).extractFunction(file, selection)) {
+            is ExtractFunctionResult.Failure -> Outcome(result.message)
+            is ExtractFunctionResult.Success -> Outcome(null, result.nameOffset, result.warnings)
         }
-        if (!BloodRefactorText.isBloodFile(file)) {
-            Messages.showErrorDialog(project, "Extract Function (Blood) is only available in Blood files.", "Extract Function (Blood)")
-            return
-        }
-        val processor = BloodExtractFunctionProcessor(project)
-        val result = processor.extractFunction(file, editorSelectionRange(editor))
-        if (result is ExtractFunctionResult.Failure) {
-            Messages.showErrorDialog(project, result.message, "Extract Function (Blood)")
-        }
-    }
-
-    override fun invoke(project: Project, elements: Array<out PsiElement>, dataContext: DataContext?) {
-        Messages.showErrorDialog(
-            project,
-            "Extract Function (Blood) requires an expression or complete-statement selection in a Blood editor.",
-            "Extract Function (Blood)",
-        )
-    }
 }

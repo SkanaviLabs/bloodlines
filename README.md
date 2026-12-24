@@ -25,18 +25,19 @@ refactoring are implemented natively on the IntelliJ Platform.
     lists and comprehensions, generic calls and turbofish, trailing closures, `match`, `try`/`catch`, `if`
     and `loop` expressions, `return`/`break`/propagate, splice/quote/pin expressions, and tagged strings;
   - `move` expressions, leading-dot enum variants, struct field labels and shorthand fields, patterns,
-    destructuring parameters, raw identifiers, and contextual keywords wrapped only in the positions where
+    raw identifiers, and contextual keywords wrapped only in the positions where
     they act as keywords;
   - ordinary and block strings parsed into string pieces and `STRING_HOLE` expression nodes, so `$name`
     and `${expr}` holes contain normal Blood expressions, including nested strings;
   - syntax errors reported as editor annotations, with recovery to the next statement, parameter, field,
-    arm or declaration so the rest of the file continues to parse.
+    arm or declaration so the rest of the file continues to parse;
+  - errors for string, byte string, C string and character escapes that the compiler refuses.
 - **Go to declaration** (native PSI references backed by the incremental project index):
   - all top-level declarations: functions, structs, enums, constants, type aliases, traits, services,
     layers, bundles, companions and qualified layers;
   - function parameters, type parameters, `let` / `for` / `loop` binders, match / catch / closure pattern
-    binders, `if` / `while … is` binders, and destructuring parameter binders (tuple, struct, enum and
-    closure patterns, with wildcard binders declaring no name and separate scopes for `test` and `prop`);
+    binders, and `if` / `while … is` binders, with separate scopes for `test` and `prop`. Blood has no
+    destructuring parameters: they are syntax errors, but the names in them still resolve;
   - lexical scoping with nested block shadowing, the `let x = x + 1` right-hand-side rule, raw
     identifiers, and companion names (`Line.total`, `Greeter.Plain`);
   - qualified names (`Enum.Variant`, `Type.op`, `namespace.Type`, owner-qualified companions such as
@@ -58,21 +59,30 @@ refactoring are implemented natively on the IntelliJ Platform.
   contextual words and raw identifiers accepted) and a line-commenter for Ctrl+/ (`//`, because Blood has
   no block comments). Member declarations, field labels/shorthand, leading-dot variants and interpolation
   references are included; renames preserve string literal content, escapes, raw/byte/C strings and
-  unrelated text.
+  unrelated text. Shorthand fields expand (`Point { x }` becomes `Point { x: y }`), a trait or service
+  operation is renamed together with its implementations, and names that would clash or be captured are
+  reported as conflicts.
 - **Refactorings**:
   - **Safe Delete** for Blood declarations (top-level items, companions, fields, parameters and local
-    binders). It checks native references and unresolved member/label occurrences, reports usages or
-    conflicts and refuses deletion when any exist, and removes attached doc comments and attributes;
+    binders). It checks native references, call-site arguments, trait/impl counterparts and unresolved
+    member/label occurrences, refuses deletion when any exist or while the IDE is indexing, keeps
+    initializers with side effects, and removes attached doc comments and attributes;
   - **Extract Variable** (`let name = expr`) into the innermost enclosing block, with optional safe
-    replacement of identical side-effect-free occurrences, name validation and collision avoidance;
-  - **Extract Function** from an expression or complete statements, inferring typed parameters and the
-    return type, returning an escaping `let` binding, and generating a companion helper when invoked in a
+    replacement of identical side-effect-free occurrences, name validation and collision avoidance. It
+    refuses selections that are not one whole expression, and code whose evaluation it would make
+    unconditional or reorder;
+  - **Extract Function** from an expression or complete statements, inferring typed parameters, the
+    return type and `needs`/`fails` clauses, returning an escaping `let` binding, and generating a companion helper when invoked in a
     companion; unsafe extractions are rejected with an explanation;
   - available from the **Blood Refactorings** submenu (Refactor menu and editor context menu) and, through
     `RefactoringSupportProvider`, from the platform Introduce Variable, Extract Method and Safe Delete
     entry points.
-- **Duplicate declaration diagnostics**: top-level declarations that share a qualified name, kind and
-  visibility are annotated as errors on their name identifier, using the current project snapshot in both
+- **Code completion** for names in scope, namespace declarations, members after `.`, leading-dot variants,
+  struct-literal and pattern field labels, and keywords, also while the IDE is indexing.
+- **Editor support**: bracket and quote pairing, code folding, structure view, breadcrumbs, Go to
+  Class/Symbol, and indentation and `///` continuation on Enter. There is no code formatter.
+- **Duplicate declaration diagnostics**: a package may declare each qualified name once, whatever its kind
+  or visibility, and public names are unique across packages. Violations are annotated as errors on their name identifier, using the current project snapshot in both
   smart and dumb mode; resolution follows the same duplicate-selection rules and leaves ambiguous names
   unresolved.
 
@@ -106,6 +116,14 @@ is 2.4.10.
 ./gradlew runIde                                # launch a sandbox IDE with the plugin installed
 ./gradlew verifyPluginProjectConfiguration verifyPluginStructure
 ./gradlew verifyPlugin                          # run JetBrains Plugin Verifier
+```
+
+To check the parser against real Blood code, point `BLOOD_CORPUS` at a checkout of the
+[Blood repository](https://github.com/anomalyco/blood). The test requires that no file in it reports a
+syntax error (last checked with v0.0.21):
+
+```bash
+BLOOD_CORPUS=/path/to/blood ./gradlew test --tests '*BloodCorpusTest'
 ```
 
 All Gradle tasks use the same platform selection described below.
@@ -145,25 +163,26 @@ compilation and tests see it.
 | --- | --- |
 | Language, file type, tokens | `BloodLanguage.kt`, `BloodFileType.kt`, `BloodTokens.kt`, `BloodIcons.kt` |
 | Incremental lexer | `BloodLexer.kt` — hard keywords vs. contextual words, line/doc comments, shebang, numbers, char/ordinary/raw/block/byte/C strings with restartable multi-line states, and interpolation holes lexed as ordinary Blood code alongside string pieces |
-| Expression parser + PSI | `parser/BloodParser.kt`, `parser/BloodParserDefinition.kt`, `psi/BloodPsi.kt` — Pratt/precedence expression AST, declaration and pattern structure, string interpolation holes as expression nodes, contextual keyword positions, field labels and destructuring binders, syntax error reporting with recovery to the next statement or declaration |
-| Semantic model | `semantics/BloodTypes.kt`, `semantics/BloodExpressionInference.kt`, `semantics/BloodMemberResolver.kt`, `semantics/BloodSemanticIndex.kt`, `semantics/BloodTypeSyntax.kt`, `semantics/BloodLookup.kt`, `semantics/BloodSemantics.kt` — type inference over expression, pattern and binding nodes; generic substitution; impl/trait/service/layer/companion member lookup; leading-dot expected-type resolution and field-label targets |
+| Parser + PSI | `parser/BloodParser.kt` (entry point), `BloodTokenCursor.kt`, `BloodLookahead.kt`, `BloodParsingLexer.kt`, `BloodDeclarationParser.kt`, `BloodTypeParser.kt`, `BloodExpressionParser.kt`, `BloodControlFlowParser.kt`, `BloodPatternParser.kt`, `psi/BloodPsi.kt` — Pratt/precedence expression AST, declaration and pattern structure, string interpolation holes as expression nodes, contextual keyword positions, field labels and destructuring binders, syntax error reporting with recovery to the next statement or declaration |
+| Semantic model | `semantics/BloodTypes.kt`, `semantics/BloodExpressionInference.kt`, `semantics/BloodMemberResolver.kt`, `semantics/BloodSemanticIndex.kt`, `semantics/BloodTypeSyntax.kt`, `semantics/BloodLookup.kt`, `semantics/BloodPatterns.kt`, `semantics/BloodInferenceMemo.kt`, `semantics/BloodSemantics.kt` — type inference over expression, pattern and binding nodes; generic substitution; impl/trait/service/layer/companion member lookup; leading-dot expected-type resolution and field-label targets |
 | Name resolution | `resolve/BloodFileModel.kt` (per-file lexical scopes, top-level declarations and members, cached per file and rebuilt only when that file changes), `resolve/BloodResolver.kt` (resolution chain), `resolve/BloodFieldReference.kt` (field labels, shorthand fields and pattern shorthand), `resolve/BloodProjectIndex.kt` (incremental project-wide top-level snapshot), `resolve/BloodReference.kt` |
-| Project index and diagnostics | `index/BloodDeclarationSelection.kt` (deterministic duplicate selection and duplicate groups), `index/BloodWorkspaceFiles.kt` (workspace inventory and filtering), `highlighting/BloodDuplicateDeclarationAnnotator.kt` (duplicate declaration error annotations) |
+| Project index and diagnostics | `index/BloodDeclarationSelection.kt` (deterministic duplicate selection and duplicate groups), `index/BloodWorkspaceFiles.kt` (workspace inventory and filtering), `index/BloodPackages.kt` (package membership), `highlighting/BloodDuplicateDeclarationAnnotator.kt` (duplicate declaration error annotations) |
 | Highlighting | `highlighting/BloodSyntaxHighlighter.kt` (lexer-driven, interpolation code vs. string pieces), `highlighting/BloodAnnotator.kt` (contextual keywords and attribute names, including inside holes), `highlighting/BloodColorSettingsPage.kt` + `resources/org/bloodlang/intellij/blood-demo.txt` |
 | Find Usages / Rename | `findusages/BloodFindUsagesProvider.kt`, `refactoring/BloodRenamePsiElementProcessor.kt`, `refactoring/BloodNamesValidator.kt`, `refactoring/BloodRefactoringSupportProvider.kt` |
 | Refactorings | `refactoring/delete/` (Safe Delete processor, delegate, handlers and action), `refactoring/extract/` (Extract Variable, Extract Function, handlers, actions and selection analysis), `refactoring/extract/BloodRefactorPsi.kt` |
-| Commenter | `BloodCommenter.kt` (line comments only) |
+| Editor | `editor/` (completion, brace matcher, quotes, Enter and indentation, folding, structure view, breadcrumbs, Go to Class/Symbol), `BloodCommenter.kt` (line comments only) |
 | Registration | `src/main/resources/META-INF/plugin.xml` and `src/main/resources/META-INF/blood-refactoring.xml` (XInclude for Safe Delete and Extract actions) |
 
 Resolution order for an identifier or the first segment of a dotted path:
 
-1. lexical bindings visible at the reference offset (parameters, destructuring binders, type parameters,
+1. lexical bindings visible at the reference offset (parameters, pattern binders, type parameters,
    `let`/`for`/`loop`/arm/closure/`is` binders), using the `let x = x + 1` right-hand-side rule;
 2. top-level declarations in the same namespace: a unique declaration in the same file, otherwise a
    unique public declaration from another file, otherwise a unique declaration in that namespace
    (including a private one);
-3. for dotted paths, the longest prefix that names a top-level declaration in a namespace
-   (`shop.cart.Line` → namespace `shop.cart`, name `Line`). A qualified lookup selects a unique public
+3. for dotted paths, the longest prefix that names a top-level declaration, relative to the current
+   namespace first and then absolute (`shop.cart.Line` → namespace `shop.cart`, name `Line`). Parent
+   namespaces are not searched, and `std.` is always absolute. A qualified lookup selects a unique public
    declaration; if several public declarations match, a unique same-file one is selected; without a
    public declaration, a private item is visible only from its declaring file.
 
@@ -171,7 +190,7 @@ Subsequent segments are resolved by `BloodResolver` through the semantic receive
 type-like check on the previous segment alone. A type qualifier resolves enum variants, trait/service/
 layer operations and companions (`fn Line.total`, `layer Greeter.Plain`); a value receiver resolves the
 fields, impl/trait/service/layer operations and companion methods declared for its inferred type
-(`line.qty`, `line.price()`, `make_point().x`, `self.field`). The receiver is threaded through calls,
+(`line.qty`, `line.price()`, `make_point().x`). The receiver is threaded through calls,
 field accesses, index expressions, `if`/`loop`/`catch` results, `move`, tagged strings, generic
 applications such as `Type<T>.member`, and leading-dot variants resolved from their expected type.
 Member lookup is anchored to the resolved receiver type and does not fall back to an unrelated
@@ -181,14 +200,14 @@ same-named declaration. Companion keys include their owner path (`shop.Line.tota
 `BloodProjectIndex` maintains the project-wide snapshot lazily and incrementally. In normal mode it
 enumerates Blood files through `FileTypeIndex`; in dumb mode or when the index is not ready
 (`IndexNotReadyException`) it uses an index-independent VFS workspace inventory inside project content
-roots, skipping stores and output/generated directories such as `.blood`, `build`, `out`, `target` and
-`generated`. The fallback inventory is seeded from the last successful index result when available, and
+roots. Both modes hold the same files: everything in project content except directories excluded in the
+IDE and `.blood` stores. The fallback inventory is seeded from the last successful index result when available, and
 a VFS walk needed on the event-dispatch thread is scheduled in the background while the last cached
 snapshot is served. Per-file declaration contributions are cached and rebuilt only when that file is
 edited or created; PSI and VFS listeners mark changed, deleted, moved and renamed files dirty, while
 project content-root changes reset the cache. Smart and fallback snapshots share the same per-file
 contributions, so entering or leaving dumb mode retains declaration data. Duplicate declarations are
-grouped by qualified name, kind and visibility from the current snapshot; every declaration in a
+grouped by qualified name within a package, and across packages for public names, from the current snapshot; every declaration in a
 duplicate group receives an error annotation on its name identifier, and lookups that cannot select a
 single legal declaration remain unresolved instead of choosing one arbitrarily.
 

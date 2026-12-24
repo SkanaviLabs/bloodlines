@@ -1,0 +1,408 @@
+package org.bloodlang.intellij
+
+import com.intellij.psi.PsiElement
+import com.intellij.psi.PsiErrorElement
+import com.intellij.psi.tree.IElementType
+import com.intellij.psi.util.PsiTreeUtil
+import org.bloodlang.intellij.BloodTypes as T
+
+/**
+ * Agreement with the parser of Blood 0.0.21. `blood check` accepts the syntax of
+ * every sample in [ACCEPTED] and refuses every one in [REFUSED].
+ */
+class BloodParserGrammarTest : BloodLightTestCase() {
+
+    private fun nodes(type: IElementType): List<PsiElement> =
+        PsiTreeUtil.findChildrenOfType(myFixture.file, PsiElement::class.java).filter { it.node.elementType === type }
+
+    private fun errorCount(): Int = PsiTreeUtil.findChildrenOfType(myFixture.file, PsiErrorElement::class.java).size
+
+    fun testAcceptedSamplesHaveNoErrors() {
+        for (sample in ACCEPTED) {
+            val code = sample.trimIndent()
+            val file = configure(code)
+            val error = PsiTreeUtil.findChildOfType(file, PsiErrorElement::class.java)
+            assertNull("`${error?.errorDescription}` at ${error?.textRange} in\n$code", error)
+        }
+    }
+
+    fun testRefusedSamplesReportErrorsAndKeepLaterDeclarations() {
+        for (sample in REFUSED) {
+            val code = sample.trimIndent()
+            val file = configure("$code\nfn after() -> u64 { 1 }")
+            assertTrue("No error in\n$code", errorCount() > 0)
+            val after = namedElements(file).singleOrNull { it.name == "after" && it.kind === T.FN_DECL }
+            assertNotNull("`after` is lost behind\n$code", after)
+            assertNull("The error spills over from\n$code", PsiTreeUtil.findChildOfType(after, PsiErrorElement::class.java))
+        }
+    }
+
+    fun testUnclosedTypeArgumentsAndAttributesEndWithTheirDeclaration() {
+        val file = configure(
+            """
+            struct A { x: Vec<u8, y: u64 }
+            fn b(x: Map<str, u64) -> u64 { 1 }
+            @derive(Copy
+            struct C { x: u64 }
+            fn d() -> u64 { f(1, 2
+            }
+            fn e() {}
+            """.trimIndent(),
+        )
+        assertEquals(listOf("A", "b", "C", "d", "e"), namedElements(file).filter { it.isTopLevelKind }.map { it.name })
+        assertEquals(4, errorCount())
+    }
+
+    fun testBodilessOperationsAfterGenericReturnTypesAreKept() {
+        val file = configure(
+            """
+            service S {
+                fn a() -> Vec<u64>
+                @inline
+                fn b() -> Option<Vec<u8>>
+                fn c()
+            }
+            """.trimIndent(),
+        )
+        assertNoErrors(file)
+        val operations = namedElements(file).filter { it.kind === T.OP_DECL }
+        assertEquals(listOf("a", "b", "c"), operations.map { it.name })
+        assertEquals("fn a() -> Vec<u64>", operations.first().text)
+    }
+
+    fun testManifestIsOneConstructedValue() {
+        assertNoErrors(configure("// note\nPackage { name: \"a\", caps: [.Fs] }\n"))
+        assertEquals(1, nodes(T.CONSTRUCT_EXPR).size)
+        configure("Package { name: \"a\" }\nfn f() {}")
+        assertEquals(1, errorCount())
+    }
+
+    fun testLayerStateAndCleanupAreMembers() {
+        val file = configure(
+            """
+            layer L: S {
+                let n: u64 = 1
+                defer close(n)
+                fn a() -> u64 { n }
+            }
+            """.trimIndent(),
+        )
+        assertNoErrors(file)
+        assertEquals(T.LAYER_DECL, nodes(T.LET_DECL).single().parent.node.elementType)
+        assertEquals(T.LAYER_DECL, nodes(T.DEFER_EXPR).single().parent.node.elementType)
+    }
+
+    fun testStatementsOfABraceClosureAreItsChildren() {
+        assertNoErrors(configure("fn f(xs: Vec<u64>) { xs.map { x =>\n let y = x\n y } }"))
+        val closure = nodes(T.CLOSURE).single()
+        assertEquals(closure, nodes(T.LET_DECL).single().parent)
+        val use = references().last { it.text == "y" }
+        assertNotNull("The closure's `let` is visible in the closure", resolveAt(use.textOffset))
+    }
+
+    fun testCatchArmPassesErrorsOnWithAPlainQuestionMark() {
+        assertNoErrors(configure("fn f() -> u64 { g() catch { E {} => 0, _ => ? } }"))
+        val arm = nodes(T.CATCH_ARM).last()
+        assertEquals("_ => ?", arm.text)
+        assertEquals(T.QUESTION, arm.lastChild.node.elementType)
+        configure("fn f() -> u64 { g() catch { e => ? } }")
+        assertEquals(1, errorCount())
+    }
+
+    fun testConstantWithoutATypeKeepsItsInitializer() {
+        assertErrors(configure("const A = 1 + 2\nfn f() {}"), "expected `:`")
+        assertEquals("1 + 2", nodes(T.BINARY_EXPR).single().text)
+    }
+
+    fun testLeadingDotVariantInBlockIsNoStructLiteral() {
+        assertNoErrors(configure("fn f(x: u64) -> C { match x { 0 => { .Green }, _ => .Red } }"))
+        assertTrue(nodes(T.STRUCT_LITERAL).isEmpty())
+        assertTrue(nodes(T.BLOCK).any { it.text == "{ .Green }" })
+    }
+
+    fun testClosingAnglesAreSplitInTypesAndJoinedInExpressions() {
+        assertNoErrors(configure("fn f(x: Vec<Vec<u8>>, a: u64) {\n let b: Vec<u8>= x\n a >>= 1\n let c = a >> 2 >= 3\n}"))
+        assertEquals(listOf(">>"), nodes(T.SHR).map { it.text })
+        assertEquals(listOf(">="), nodes(T.GE).map { it.text })
+        assertEquals(listOf(">>="), nodes(T.SHR_EQ).map { it.text })
+        assertEquals(3, nodes(T.GT).size)
+    }
+
+    fun testLongChainsParseWithoutADepthLimit() {
+        assertNoErrors(configure("fn f() -> u64 { " + "a ?? ".repeat(3_000) + "1 }"))
+        assertNoErrors(configure("fn f() -> u64 { " + "a + ".repeat(5_000) + "1 }"))
+        assertNoErrors(configure("fn f() -> u64 { " + "if a { 1 } else ".repeat(3_000) + "{ 2 } }"))
+    }
+
+    fun testDeepNestingIsBoundedInTypesAndPatterns() {
+        val deep = 10_000
+        for (code in listOf(
+            "fn f(x: ${"(".repeat(deep)}u8${")".repeat(deep)}) {}",
+            "fn f(x: ${"Vec<".repeat(deep)}u8${">".repeat(deep)}) {}",
+            "fn f() { match x { ${"(".repeat(deep)}a${")".repeat(deep)} => 1 } }",
+            "fn f() { match x { ${"-".repeat(deep)}1 => 1 } }",
+            "fn f() { ${"{ ".repeat(deep)}${"} ".repeat(deep)} }",
+        )) {
+            configure("$code\nfn after() {}")
+            assertTrue(errorCount() > 0)
+        }
+    }
+
+    /** Headers used to be scanned to their closing brace again for every token of every enclosing body. */
+    fun testNestedBodiesParseInLinearTime() {
+        val body = "if a { let b = P { c: g(d) }\n".repeat(20) + "h(a, b)\n".repeat(20_000) + "}\n".repeat(20)
+        val start = System.nanoTime()
+        assertNoErrors(configure("fn f() {\n$body}"))
+        val seconds = (System.nanoTime() - start) / 1e9
+        assertTrue("Took $seconds s", seconds < 20)
+    }
+
+    private companion object {
+        const val D = '$'
+
+        val ACCEPTED = listOf(
+        """
+        struct P { x: u64 }
+        fn f(p: P) -> u64 { if !(p is P { x }) { 1 } else { 2 } }
+        """,
+        """
+        struct S { pub type: str, pub: u64, view: u64
+         default: bool }
+        """,
+        """
+        enum P { Paid { at: u64 }, B }
+        fn f(p: P) -> u64 { if (p is .Paid { at }) && at > 1 { at } else { 2 } }
+        """,
+        """
+        fn f(all: Vec<u64>) -> u64 { let n: u64 = 0
+         for x: u64 in all { n = n + x }
+         match all.len() { 0 => 1, _ => n } }
+        """,
+        """
+        fn g() { }
+        fn f() { defer { g() }
+         errdefer { g() }
+         defer g()
+         g() }
+        """,
+        """
+        service S { fn a() -> u64 }
+        layer L: S {
+          let n: u64 = 1
+          let
+            m: u64 = 2
+          fn a() -> u64 { n + m }
+        }
+        """,
+        """
+        fn f(xs: Vec<u64>) -> Vec<u64> { xs.map { x =>
+          let y = x + 1
+          y * 2
+        } }
+        """,
+        """
+        struct V { view: u64 }
+        fn make() -> V { V { view: 1 } }
+        fn f() -> u64 { make().view }
+        """,
+        """
+        struct E1 {}
+        fn g() -> u64 fails { E1 } { fail E1 {} }
+        fn h() -> u64 fails { E1 } { try { g()? }
+          catch { _ => ? } }
+        fn f() -> u64 { g() catch { E1 {} => 0 } }
+        """,
+        """
+        enum C { Green, Red }
+        fn f(x: u64) -> C { match x { 0 => { .Green }, _ => .Red } }
+        """,
+        """
+        fn f() -> Vec<Vec<u8>> { let a: Vec<u8>= []
+         let b: Vec<Vec<u8>>= [a]
+         b }
+        """,
+        """
+        fn f(a: u64, b: u64) -> bool { a < b || a > (b) }
+        """,
+        """
+        fn f(a: u64, b: u64) -> u64 { a
+          + b
+          - 1 }
+        """,
+        """
+        fn f(a: u64) -> u64 { a
+          .to_u64() }
+        """,
+        """
+        fn f() -> [u8; 4] { [0u8; 4] }
+        """,
+        """
+        fn f(n: u64) -> Vec<u64> { [i * 2 for i: u64 in 0..=n if i > 1] }
+        """,
+        """
+        fn f(x: Option<Option<u64>>) -> u64 { x ?? .None ?? 1 }
+        """,
+        """
+        fn f(o: Option<u64>) -> u64 { let .Some(v) = o else { return 0 }
+         let assert .Some(w) = o
+         v + w }
+        """,
+        """
+        fn f(x: u64) -> u64 requires x > 0 ensures { r => r > 0 } { x }
+        """,
+        """
+        const RAW: str = r#"a "quoted"
+          line"#
+        fn f() -> str { RAW }
+        """,
+        """
+        fn f(a: u64) -> bool { a is 1 | 2 == true }
+        """,
+        """
+        @derive(Copy)
+        struct A<T = u64> { t: u64 = 1 }
+        """,
+        """
+        trait Named { fn name(x: Self) -> str }
+        struct P { n: str }
+        impl Named for P { fn name(x: P) -> str { x.n.clone() } }
+        fn show<T: Named>(x: T) -> str { x.name() }
+        """,
+        """
+        fn apply(f: |u64| -> u64, x: u64) -> u64 { f(x) }
+        fn f() -> u64 { apply(|x: u64| -> u64 { x + 1 }, 2) + apply(x: 1) { y => y } }
+        """,
+        """
+        fn f(fail: u64, assert: u64) -> u64 { fail + assert }
+        """,
+        """
+        test "with ${D}{NAME} and ${D}if" { assert 1 + 1 == 2 }
+        """,
+        """
+        type Percent = u64 where self <= 100
+        """,
+        """
+        fn f() -> u64 { loop (i: u64 = 0, n = 1u64) { if i > 3 { break n }
+         continue(i + 1, n * 2) } }
+        """,
+        """
+        fn f(a: u64) -> str { "a ${D}{if a > 1 { "x ${D}{a}" } else { "y" }} ${D}a" }
+        """,
+        """
+        fn f(x: u64) -> u64 { let y = if x > 1 { x } else if x == 0 { 1 } else { 2 }
+         while y < 10 { y += 1 }
+         y }
+        """,
+        )
+
+        val REFUSED = listOf(
+        """
+        const A = 1
+        fn f() {}
+        """,
+        """
+        fn f(x: ) {}
+        """,
+        """
+        fn f() { let a: = 5 }
+        """,
+        """
+        struct S { a: }
+        """,
+        """
+        fn g {}
+        """,
+        """
+        fn f() { 1 2 ) ] 3 }
+        """,
+        """
+        1 2 ) ] 3
+        """,
+        """
+        struct P { x: u64 }
+        trait T { fn mk() -> Self }
+        impl T for P { fn mk() -> Self { Self { x: 1 } } }
+        """,
+        """
+        fn f(x: u64) -> u64 { let y = x else { return 0 }
+         y }
+        """,
+        """
+        fn f(c: bool) -> u64 { if c { 1 } else 2 }
+        """,
+        """
+        fn f() -> u64 { ; 1 }
+        """,
+        """
+        fn f(x: u64) { x..2 = 3 }
+        """,
+        """
+        fn g() -> Option<u64> { .None }
+        fn f() { g?() }
+        """,
+        """
+        fn f(x: Vec<u8) {}
+        """,
+        """
+        @derive(Copy
+        struct A { x: u64 }
+        """,
+        """
+        fn f(x: u64) -> u64 { match x { } }
+        """,
+        """
+        fn f(x: u64) -> u64 { match x { 1..2 => 1, _ => 2 } }
+        """,
+        """
+        fn f(x: u64) -> u64 { x as u32 }
+        """,
+        """
+        fn f(x: u64) { let mut y = x }
+        """,
+        """
+        struct A(u64)
+        """,
+        """
+        type A<T> = Vec<T>
+        """,
+        """
+        fn f(a: u64 = 1, b: u64) {}
+        """,
+        """
+        fn f() -> u64 { let a = "${D}{}"
+         1 }
+        """,
+        """
+        fn f(x: u64) -> u64 { x ?? }
+        """,
+        """
+        fn f(x: u64) { all { x } }
+        """,
+        """
+        fn f() -> str { "${D}if" }
+        """,
+        """
+        fn f(x: mut u64) {}
+        """,
+        """
+        fn f(o: u64) -> u64 { match o { 1 => 2) } }
+        """,
+        """
+        fn g(x: u64) {}
+        fn f(x: u64) { g(view x) }
+        """,
+        """
+        service S { fn a() }
+        layer L: S { .. fn a() {} }
+        """,
+        """
+        impl P { fn f() {} }
+        """,
+        """
+        fn f(x: u64) -> u64 { x
+         -1
+         2 }
+        """,
+        )
+    }
+}

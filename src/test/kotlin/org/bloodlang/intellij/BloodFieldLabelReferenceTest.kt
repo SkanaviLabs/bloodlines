@@ -324,7 +324,7 @@ class BloodFieldLabelReferenceTest : BloodLightTestCase() {
             fn f() -> u64 {
                 let x = 1
                 let y = 2
-                let p = Point { a: x, height }
+                let p = Point { a: x, height: y }
                 p.a + p.height + x + y
             }
             """.trimIndent(),
@@ -350,7 +350,7 @@ class BloodFieldLabelReferenceTest : BloodLightTestCase() {
             struct Point { x: u64 }
             fn f() -> u64 {
                 let value = 1
-                let p = Point { value }
+                let p = Point { x: value }
                 p.x + value
             }
             """.trimIndent(),
@@ -375,7 +375,7 @@ class BloodFieldLabelReferenceTest : BloodLightTestCase() {
             struct Point { x: u64 }
             fn f(p: Point) -> u64 {
                 match p {
-                    Point { coord } => coord + 1,
+                    Point { x: coord } => coord + 1,
                 }
             }
             """.trimIndent(),
@@ -440,10 +440,7 @@ class BloodFieldLabelReferenceTest : BloodLightTestCase() {
             fn f() -> u64 {
                 let cfg = Config { max_concurrency: connect(max_concurrency: 2) }
                 connect(max_concurrency: cfg.max_concurrency)
-                scope(max_concurrency = 4)
-                all {
-                    hit = 1
-                }
+                scope(max_concurrency = 4) { 0 }
                 cfg.max_concurrency
             }
             """.trimIndent(),
@@ -451,7 +448,6 @@ class BloodFieldLabelReferenceTest : BloodLightTestCase() {
         assertNoReferenceAt(offsetOf("connect(max_concurrency: 2") + "connect(".length, "nested named argument label")
         assertNoReferenceAt(offsetOf("connect(max_concurrency: cfg") + "connect(".length, "named argument label")
         assertNoReferenceAt(offsetOf("scope(max_concurrency = 4") + "scope(".length, "equals named argument label")
-        assertNoReferenceAt(offsetOf("hit = 1") , "named argument block label")
         // Outer struct label still navigates correctly.
         val field = fieldNamed("Config", "max_concurrency")
         assertReferenceResolvesTo(offsetOf("Config { max_concurrency: connect") + "Config { ".length, field, "outer struct label")

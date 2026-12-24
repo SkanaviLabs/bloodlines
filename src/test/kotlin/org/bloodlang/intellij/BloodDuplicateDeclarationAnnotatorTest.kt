@@ -129,12 +129,60 @@ class BloodDuplicateDeclarationAnnotatorTest : BloodLightTestCase() {
         }
     }
 
-    fun testPublicAndPrivateDeclarationsWithSameNameAreNotDuplicates() {
+    fun testPublicAndPrivateDeclarationsWithSameNameAreDuplicates() {
         val fileA = addBlood("pub.blood", "namespace dup\npub fn mixed() -> u64 { 1 }\n")
         val fileB = addBlood("priv.blood", "namespace dup\npriv fn mixed() -> u64 { 2 }\n")
 
-        assertTrue("Public declaration alone in its visibility bucket is not a duplicate", annotateFile(fileA).isEmpty())
-        assertTrue("Private declaration alone in its visibility bucket is not a duplicate", annotateFile(fileB).isEmpty())
+        for (file in listOf(fileA, fileB)) {
+            val annotation = annotateFile(file).single()
+            assertEquals(nameRangeOf(file, "mixed"), TextRange(annotation.startOffset, annotation.endOffset))
+            assertEquals("Duplicate fn declaration `dup.mixed` in priv.blood, pub.blood", annotation.message)
+        }
+    }
+
+    fun testCompanionsOfDifferentTypesAreNotDuplicates() {
+        val file = addBlood(
+            "sides.blood",
+            """
+            namespace sides
+            struct Left { a: u64 }
+            struct Right { a: u64 }
+            fn Left.get(l: Left) -> u64 { l.a }
+            fn Right.get(r: Right) -> u64 { r.a }
+            """.trimIndent(),
+        )
+        assertTrue(annotateFile(file).isEmpty())
+    }
+
+    fun testCompanionSpelledWithItsFullPathDuplicatesTheShortSpelling() {
+        val file = addBlood(
+            "full.blood",
+            """
+            namespace shop
+            struct Line { qty: u64 }
+            fn Line.total(l: Line) -> u64 { l.qty }
+            namespace other
+            fn shop.Line.total(l: shop.Line) -> u64 { l.qty }
+            """.trimIndent(),
+        )
+        assertEquals(2, annotateFile(file).size)
+    }
+
+    fun testPrivateNamesOfDifferentPackagesAreNotDuplicatesButPublicNamesAre() {
+        addBlood("one/package.blood", "Package { name: \"one\" }\n")
+        addBlood("two/package.blood", "Package { name: \"two\" }\n")
+        val one = addBlood(
+            "one/a.blood",
+            "namespace p\npriv fn helper() -> u64 { 1 }\npriv fn mixed() -> u64 { 1 }\npub fn shared() -> u64 { 1 }\n",
+        )
+        val two = addBlood(
+            "two/b.blood",
+            "namespace p\npriv fn helper() -> u64 { 2 }\npub fn mixed() -> u64 { 2 }\npub fn shared() -> u64 { 2 }\n",
+        )
+
+        for (file in listOf(one, two)) {
+            assertEquals(listOf(nameRangeOf(file, "shared")), annotateFile(file).map { TextRange(it.startOffset, it.endOffset) })
+        }
     }
 
     // ------------------------------------------------------------------

@@ -407,7 +407,7 @@ class BloodExpressionAstTest : BloodLightTestCase() {
             fn g(value: u64, other: u64) -> u64 { value + other }
             fn run(x: u64, y: u64) -> u64 {
                 let a = f(x, y)
-                let b = g(value: x, other = y)
+                let b = g(value: x, other: y)
                 let d = f(g(x, y), f(x, y))
                 d
             }
@@ -424,8 +424,8 @@ class BloodExpressionAstTest : BloodLightTestCase() {
         assertEquals(listOf("x", "y"), plainArguments.map { it.text.trim() })
         assertEquals(listOf("x", "y"), plainArguments.map { elementsOfType(it, T.PATH_EXPR).single().text })
 
-        // Named arguments support both `label: value` and `label = value`; labels are plain leaves.
-        val named = firstCallStarting(file, "g(value: x, other = y)")
+        // Named arguments support `label: value`; labels are plain leaves.
+        val named = firstCallStarting(file, "g(value: x, other: y)")
         val namedList = directChildrenOfType(named, T.ARGUMENT_LIST).single()
         val namedArgs = directChildrenOfType(namedList, T.NAMED_ARGUMENT)
         assertEquals(2, namedArgs.size)
@@ -668,7 +668,7 @@ class BloodExpressionAstTest : BloodLightTestCase() {
             }
             """.trimIndent(),
         )
-        assertNoErrors(file)
+        assertErrors(file, "type arguments follow the name directly")
 
         val genericCall = firstCallStarting(file, "id<u64>(x)")
         assertEquals(listOf("id"), directChildrenOfType(genericCall, T.PATH_EXPR).map { it.text })
@@ -729,7 +729,7 @@ class BloodExpressionAstTest : BloodLightTestCase() {
             }
             """.trimIndent(),
         )
-        assertNoErrors(file)
+        assertErrors(file, "type arguments follow the name directly")
 
         // Splice callee `$show` and splice argument `$hits` keep SPLICE_EXPR wrappers.
         val spliceCall = firstCallStarting(file, "\$show::<u64>(\$hits)")

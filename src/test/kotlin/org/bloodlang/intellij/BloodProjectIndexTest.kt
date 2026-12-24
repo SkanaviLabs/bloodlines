@@ -2,12 +2,17 @@ package org.bloodlang.intellij
 
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ReadAction
+import com.intellij.openapi.application.WriteAction
 import com.intellij.openapi.command.WriteCommandAction
+import com.intellij.openapi.progress.EmptyProgressIndicator
+import com.intellij.openapi.progress.ProcessCanceledException
+import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.IndexNotReadyException
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.PsiDocumentManager
 import com.intellij.testFramework.PlatformTestUtil
+import com.intellij.testFramework.PsiTestUtil
 import org.bloodlang.intellij.index.BloodIndexFileProvider
 import org.bloodlang.intellij.index.BloodWorkspaceFileProvider
 import org.bloodlang.intellij.index.VfsWorkspaceFileProvider
@@ -146,24 +151,102 @@ class BloodProjectIndexTest : BloodLightTestCase() {
     // Index-independent workspace discovery
     // ------------------------------------------------------------------
 
-    fun testVfsWorkspaceProviderFindsBloodSourcesAndSkipsStoreBuildAndGeneratedDirectories() {
-        val keptMain = addBlood("src/main.blood", "fn main() -> u64 { 0 }\n")
-        val keptUtil = addBlood("pkg/nested/util.blood", "fn util() -> u64 { 1 }\n")
-        addBlood("build/generated.blood", "fn inBuild() -> u64 { 2 }\n")
+    fun testWorkspaceProviderFindsSourcesInAnyDirectoryButTheStore() {
+        val sources = listOf("src/main", "build/b", "generated/g", "out/o", "target/t")
+            .map { addBlood("$it.blood", "fn f() -> u64 { 0 }\n").virtualFile.path }
         addBlood(".blood/store.blood", "fn inStore() -> u64 { 3 }\n")
-        addBlood("generated/code.blood", "fn inGenerated() -> u64 { 4 }\n")
-        addBlood("generated-sources/gs.blood", "fn inGeneratedSources() -> u64 { 5 }\n")
-        addBlood("out/out.blood", "fn inOut() -> u64 { 6 }\n")
-        addBlood("target/target.blood", "fn inTarget() -> u64 { 7 }\n")
         myFixture.addFileToProject("src/readme.txt", "not blood\n")
 
-        val found = ReadAction.compute<List<VirtualFile>, RuntimeException> {
+        val found = ReadAction.computeBlocking<List<VirtualFile>, RuntimeException> {
             VfsWorkspaceFileProvider().collectBloodFiles(project)
         }
-        assertEquals(
-            listOf(keptMain.virtualFile.path, keptUtil.virtualFile.path).sorted(),
-            found.map { it.path },
-        )
+        assertEquals(sources.sorted(), found.map { it.path })
+    }
+
+    private fun declared(name: String): Boolean = snapshot()!!.byName.containsKey(name)
+
+    fun testSmartAndDumbModeCoverTheSameFiles() {
+        addBlood("build/a.blood", "fn in_build() -> u64 { 1 }\n")
+        addBlood(".blood/s.blood", "fn in_store() -> u64 { 1 }\n")
+        for (dumb in listOf(false, true)) {
+            index.resetTestOverrides()
+            index.setWorkspaceFileProviderForTests(
+                TestWorkspaceProvider({ VfsWorkspaceFileProvider().collectBloodFiles(project) }),
+            )
+            index.setDumbModeForTests(dumb)
+            assertTrue("dumb=$dumb", declared("in_build"))
+            assertFalse("dumb=$dumb", declared("in_store"))
+        }
+    }
+
+    fun testExcludedDirectoryIsNotCovered() {
+        val excluded = addBlood("skipped/a.blood", "fn skipped() -> u64 { 1 }\n").virtualFile.parent
+        PsiTestUtil.addExcludedRoot(module, excluded)
+        try {
+            assertFalse(declared("skipped"))
+            assertTrue(
+                ReadAction.computeBlocking<List<VirtualFile>, RuntimeException> {
+                    VfsWorkspaceFileProvider().collectBloodFiles(project)
+                }.isEmpty(),
+            )
+        } finally {
+            PsiTestUtil.removeExcludedRoot(module, excluded)
+        }
+    }
+
+    fun testFileCreatedInGeneratedDirectoryAfterTheFirstSnapshotIsSeen() {
+        addBlood("m.blood", "fn m() -> u64 { 1 }\n")
+        assertTrue(declared("m"))
+        val created = addBlood("generated/b.blood", "fn generated_b() -> u64 { 1 }\n").virtualFile
+        assertTrue(declared("generated_b"))
+        WriteAction.runAndWait<Exception> { created.delete(this) }
+        assertFalse(declared("generated_b"))
+    }
+
+    fun testFileMovedOutOfTheContentRootIsForgotten() {
+        val file = addBlood("sub/d.blood", "fn moved_d() -> u64 { 1 }\n").virtualFile
+        assertTrue(declared("moved_d"))
+        val sub = file.parent
+        val outside = WriteAction.computeAndWait<VirtualFile, Exception> {
+            sub.parent.parent.createChildDirectory(this, "outside_content")
+        }
+        try {
+            WriteAction.runAndWait<Exception> { file.move(this, outside) }
+            assertFalse(declared("moved_d"))
+            WriteAction.runAndWait<Exception> { file.move(this, sub) }
+            assertTrue(declared("moved_d"))
+        } finally {
+            WriteAction.runAndWait<Exception> { outside.delete(this) }
+        }
+    }
+
+    fun testCancelledRebuildIsRetried() {
+        val file = addBlood("e.blood", "fn old_e() -> u64 { 1 }\n")
+        assertTrue(declared("old_e"))
+        appendTo(file, "fn new_e() -> u64 { 1 }\n")
+        val indicator = EmptyProgressIndicator()
+        try {
+            ProgressManager.getInstance().runProcess({
+                indicator.cancel()
+                snapshot()
+            }, indicator)
+            fail("Expected the rebuild to be cancelled")
+        } catch (_: ProcessCanceledException) {
+        }
+        assertTrue(declared("new_e"))
+    }
+
+    fun testBodyEditKeepsDeclarationsButYieldsANewSnapshot() {
+        val file = addBlood("f.blood", "fn f() -> u64 { 1 }")
+        val before = snapshot()!!
+        val document = PsiDocumentManager.getInstance(project).getDocument(file)!!
+        WriteCommandAction.runWriteCommandAction(project) {
+            document.replaceString(file.text.indexOf('1'), file.text.indexOf('1') + 1, "2")
+            PsiDocumentManager.getInstance(project).commitDocument(document)
+        }
+        val after = snapshot()!!
+        assertNotSame(before, after)
+        assertSame(before.byQualifiedName, after.byQualifiedName)
     }
 
     fun testFallbackProviderIsUsedInDumbModeAndSwitchBackReusesDeclarationData() {

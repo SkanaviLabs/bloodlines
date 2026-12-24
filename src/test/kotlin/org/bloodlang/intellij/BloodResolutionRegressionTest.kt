@@ -118,17 +118,17 @@ class BloodResolutionRegressionTest : BloodLightTestCase() {
     fun testCallArgumentComparisonsKeepInnerValueReferences() {
         val code = """
             fn probe(x: u64, y: u64, z: u64, w: u64) -> u64 {
-                f(x < y, z > (w))
+                f(x < y, z >= (w))
                 0
             }
         """.trimIndent()
         val file = configure(code)
         assertNoErrors(file)
 
-        val callBase = offsetOf("f(x < y, z > (w))")
+        val callBase = offsetOf("f(x < y, z >= (w))")
         val xOffset = callBase + "f(".length
         val yOffset = offsetOf("x < y", "x < ".length)
-        val zOffset = offsetOf(", z >", ", ".length)
+        val zOffset = offsetOf(", z >=", ", ".length)
         val wOffset = offsetOf("(w)", 1)
         refAt(callBase, "f")
         refAt(xOffset, "x")
@@ -145,15 +145,15 @@ class BloodResolutionRegressionTest : BloodLightTestCase() {
     fun testAmbiguousAngleExpressionKeepsMiddleAndRightReferences() {
         val code = """
             fn probe(a: u64, b: u64, c: u64) -> u64 {
-                let r = a < b > (c)
+                let r = a < b >= (c)
                 r
             }
         """.trimIndent()
         val file = configure(code)
         assertNoErrors(file)
 
-        val aOffset = offsetOf("a < b > (c)")
-        val bOffset = offsetOf("b >", 0)
+        val aOffset = offsetOf("a < b >= (c)")
+        val bOffset = offsetOf("b >=", 0)
         val cOffset = offsetOf("(c)", 1)
         refAt(aOffset, "a")
         refAt(bOffset, "b")
@@ -235,7 +235,7 @@ class BloodResolutionRegressionTest : BloodLightTestCase() {
             }
         """.trimIndent()
         val file = configure(code)
-        assertNoErrors(file)
+        assertErrors(file, "type arguments follow the name directly", "type arguments follow the name directly")
         val text = file.text
 
         val localU64 = namedElementsByName("u64").single()

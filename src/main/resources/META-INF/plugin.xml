@@ -40,9 +40,14 @@
                 enclosing block, and <b>Extract Function</b> from expressions or statements with inferred
                 typed parameters and return types; also available through the platform refactoring entry
                 points and the Blood Refactorings submenu.</li>
-            <li><b>Duplicate declaration diagnostics</b> annotate duplicated top-level declarations that
-                share qualified name, kind and visibility, backed by an incremental project index with an
+            <li><b>Duplicate declaration diagnostics</b> annotate names declared more than once in a
+                package, and public names declared in several packages, backed by an incremental project index with an
                 index-independent workspace fallback during dumb mode.</li>
+            <li><b>Code completion</b> for names in scope, namespace declarations, members after
+                <code>.</code>, leading-dot variants, struct-literal field labels and keywords.</li>
+            <li><b>Editor support</b>: bracket and quote pairing, code folding, structure view, breadcrumbs,
+                Go to Class/Symbol, indentation and <code>///</code> continuation on Enter, and errors for
+                invalid string escapes.</li>
         </ul>
         <p>The plugin is self-contained: lexing, parsing, type inference, resolution, diagnostics and
         refactorings run natively on the IntelliJ Platform without the <code>blood</code> compiler or a
@@ -98,6 +103,51 @@
         <lang.commenter
             language="Blood"
             implementationClass="org.bloodlang.intellij.BloodCommenter"/>
+
+        <lang.braceMatcher
+            language="Blood"
+            implementationClass="org.bloodlang.intellij.editor.BloodBraceMatcher"/>
+
+        <lang.quoteHandler
+            language="Blood"
+            implementationClass="org.bloodlang.intellij.editor.BloodQuoteHandler"/>
+
+        <completion.contributor
+            language="Blood"
+            implementationClass="org.bloodlang.intellij.editor.BloodCompletionContributor"/>
+
+        <lang.foldingBuilder
+            language="Blood"
+            implementationClass="org.bloodlang.intellij.editor.BloodFoldingBuilder"/>
+
+        <lang.psiStructureViewFactory
+            language="Blood"
+            implementationClass="org.bloodlang.intellij.editor.BloodStructureViewFactory"/>
+
+        <breadcrumbsInfoProvider
+            implementation="org.bloodlang.intellij.editor.BloodBreadcrumbsProvider"/>
+
+        <iconProvider
+            implementation="org.bloodlang.intellij.editor.BloodIconProvider"/>
+
+        <!-- Indentation only: there is no formatter, so token spacing is never changed. -->
+        <lineIndentProvider
+            implementation="org.bloodlang.intellij.editor.BloodLineIndentProvider"/>
+
+        <!-- Runs first so that Enter between brackets does not also reach the platform's own handling. -->
+        <enterHandlerDelegate
+            id="BloodEnterHandler"
+            order="first"
+            implementation="org.bloodlang.intellij.editor.BloodEnterHandler"/>
+
+        <typedHandler
+            implementation="org.bloodlang.intellij.editor.BloodTypedHandler"/>
+
+        <gotoClassContributor
+            implementation="org.bloodlang.intellij.editor.BloodGotoClassContributor"/>
+
+        <gotoSymbolContributor
+            implementation="org.bloodlang.intellij.editor.BloodGotoSymbolContributor"/>
     </extensions>
 
     <!-- Safe Delete and Extract Variable/Function registrations. -->

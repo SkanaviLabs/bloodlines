@@ -110,7 +110,7 @@ Screenshots are in [`marketplace/screenshots/`](marketplace/screenshots); releas
    ./gradlew buildPlugin
    ```
 
-   The distributable is written to `build/distributions/bloodlines-1.02.zip`.
+   The distributable is written to `build/distributions/bloodlines-1.0.2.zip`.
 
 2. In IntelliJ IDEA, open **Settings | Plugins**, click the gear icon, choose
    **Install Plugin from Disk…**, select the ZIP, and restart the IDE when prompted.
@@ -160,8 +160,8 @@ it, `verifyPlugin` uses `recommended()`, which may query/download other IDE buil
 
 ### Distribution contents
 
-`buildPlugin` produces `build/distributions/bloodlines-1.02.zip`, containing
-`bloodlines/lib/bloodlines-1.02.jar`. The jar bundles classes, `META-INF/plugin.xml`, `META-INF/LICENSE`,
+`buildPlugin` produces `build/distributions/bloodlines-1.0.2.zip`, containing
+`bloodlines/lib/bloodlines-1.0.2.jar`. The jar bundles classes, `META-INF/plugin.xml`, `META-INF/LICENSE`,
 `META-INF/NOTICE`, the Blood icon and the colour-settings preview text. It does **not** bundle `kotlin-stdlib` (or coroutines): the IntelliJ
 Platform provides them at runtime and the IntelliJ Platform Gradle Plugin excludes them from plugin
 distributions by default. `kotlin.stdlib.default.dependency=false` disables the Kotlin plugin's implicit
@@ -237,6 +237,6 @@ language server.
 
 ## License
 
-Copyright 2026 Stanislav Yurin, AI Security Engineering LLC d/b/a Skanavi Labs.
+Copyright 2026 Stanislav Yurin, AI Security Engineering LLC d/b/a Skanavi.
 
 Licensed under the [Apache License, Version 2.0](LICENSE). See also [NOTICE](NOTICE).

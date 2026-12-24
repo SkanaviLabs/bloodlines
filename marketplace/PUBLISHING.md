@@ -15,7 +15,7 @@
 - **Plugin ID** is `com.skanavi.bloodlines`. It can never change after the first upload.
 - **Source code link.** The listing says the plugin is open source, so Marketplace asks for the repository URL:
   <https://github.com/SkanaviLabs/bloodlines>.
-- **Vendor profile.** `AI Security Engineering LLC d/b/a Skanavi Labs` needs a Marketplace vendor profile with a website and a
+- **Vendor profile.** `AI Security Engineering LLC d/b/a Skanavi` needs a Marketplace vendor profile with a website and a
   contact email.
 
 ## First upload (by hand)
@@ -27,7 +27,7 @@
    ```
 
 2. Sign in at <https://plugins.jetbrains.com>, choose **Add new plugin**, and upload
-   `build/distributions/bloodlines-1.02.zip`. Pick the license (Apache 2.0), the tag **Languages** and the
+   `build/distributions/bloodlines-1.0.2.zip`. Pick the license (Apache 2.0), the tag **Languages** and the
    source URL.
 3. On the plugin page, add the screenshots from `marketplace/screenshots/`.
 4. Submit for review.

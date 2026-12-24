@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-## [1.02]
+## [1.0.2]
 
 ### Added
 
@@ -38,7 +38,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   kind and visibility matched. Equal names in different packages, such as generated copies, are not reported,
   and a name resolves to the declaration of its own package first.
 - Files in directories such as `build` and `generated` are indexed unless the IDE excludes them.
-- The plugin vendor is now AI Security Engineering LLC d/b/a Skanavi Labs.
+- The plugin vendor is now AI Security Engineering LLC d/b/a Skanavi.
 - The plugin ID is now `com.skanavi.bloodlines`.
 
 ### Fixed

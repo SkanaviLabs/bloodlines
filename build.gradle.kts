@@ -8,7 +8,7 @@ plugins {
 }
 
 group = "com.skanavi.bloodlines"
-version = "1.02"
+version = "1.0.2"
 
 /**
  * Optional path to an installed IntelliJ IDEA (2026.3+). Accepts either the
@@ -125,7 +125,7 @@ intellijPlatform {
         }
 
         vendor {
-            name = "AI Security Engineering LLC d/b/a Skanavi Labs"
+            name = "AI Security Engineering LLC d/b/a Skanavi"
         }
     }
 

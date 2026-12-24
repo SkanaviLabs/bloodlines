@@ -1,4 +1,4 @@
-// Copyright 2026 Stanislav Yurin, AI Security Engineering LLC d/b/a Skanavi Labs
+// Copyright 2026 Stanislav Yurin, AI Security Engineering LLC d/b/a Skanavi
 // SPDX-License-Identifier: Apache-2.0
 
 package org.bloodlang.intellij.newfile

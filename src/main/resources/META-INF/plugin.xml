@@ -5,7 +5,7 @@
 <idea-plugin xmlns:xi="http://www.w3.org/2001/XInclude">
     <id>com.skanavi.bloodlines</id>
     <name>bloodlines</name>
-    <vendor>AI Security Engineering LLC d/b/a Skanavi Labs</vendor>
+    <vendor>AI Security Engineering LLC d/b/a Skanavi</vendor>
 
     <description><![CDATA[
 <p><b>Blood language support for IntelliJ IDEA</b>: highlighting, navigation, type-aware completion and safe
@@ -48,11 +48,11 @@ interpolated references.</li>
 
 <p>Parses the Blood 0.0.21 grammar. There is no code formatter, compiler integration or debugger.</p>
 <p><a href="https://blood-lang.org/">About the Blood language</a> · Open source under the
-<a href="https://www.apache.org/licenses/LICENSE-2.0">Apache License 2.0</a> <br/>Copyright 2026 Stanislav Yurin, AI Security Engineering LLC d/b/a Skanavi Labs</p>
+<a href="https://www.apache.org/licenses/LICENSE-2.0">Apache License 2.0</a> <br/>Copyright 2026 Stanislav Yurin, AI Security Engineering LLC d/b/a Skanavi</p>
     ]]></description>
 
     <change-notes><![CDATA[
-<p><b>1.02: first Marketplace release</b></p>
+<p><b>1.0.2: first Marketplace release</b></p>
 <ul>
 <li>Syntax highlighting, syntax diagnostics and a parser for the Blood 0.0.21 grammar.</li>
 <li>Type-aware Go to Declaration, Find Usages, completion and hover documentation.</li>

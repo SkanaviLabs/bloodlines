@@ -407,7 +407,7 @@ class BloodProjectIndex(private val project: Project) : Disposable {
             }
         }
         LOG.info("Blood files missing from the file type index: ${missed.size}")
-        ReadAction.nonBlocking {
+        ReadAction.nonBlocking<Unit> {
             missed.filter { it.isValid && it.fileType === BloodFileType }.forEach(FileBasedIndex.getInstance()::requestReindex)
             DaemonCodeAnalyzer.getInstance(project).restart("Blood files missing from the file type index")
         }.expireWith(this).executeSynchronously()

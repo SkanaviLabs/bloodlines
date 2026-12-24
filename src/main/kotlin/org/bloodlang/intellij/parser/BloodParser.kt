@@ -11,7 +11,7 @@ import com.intellij.psi.tree.IElementType
 /**
  * Builds the PSI tree of a Blood file.
  *
- * The grammar follows the parser of Blood 0.0.21 and reports a syntax error
+ * The grammar follows the parser of Blood 0.0.22 and reports a syntax error
  * where the compiler refuses the source, but keeps going: a broken construct
  * ends at its own delimiters, its line, or the next declaration, and the rest
  * of the file is parsed as usual.

@@ -16,7 +16,7 @@ import org.bloodlang.intellij.refactoring.extract.ExtractVariableResult
 
 /**
  * Extractions must keep the meaning of the code or refuse. The programs and the
- * expected results pass `blood check` 0.0.21.
+ * expected results pass `blood check`.
  */
 class BloodRefactoringSafetyTest : BloodLightTestCase() {
 

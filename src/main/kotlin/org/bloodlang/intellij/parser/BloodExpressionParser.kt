@@ -60,6 +60,9 @@ internal abstract class BloodExpressionParser(b: PsiBuilder) : BloodPatternParse
             m?.drop()
             return@nested true
         }
+        if (!at(T.EQ) && computedStart == start && computedEnd == pos) {
+            error("a compound assignment needs a local, a field or an element on its left; name the result with `let` first")
+        }
         advanceAs(if (tokens == 3) T.SHR_EQ else if (tokens == 2) T.PIPE_EQ else T.EQ, tokens)
         parseInCondition(literals, range)
         m?.done(T.ASSIGN_EXPR)
@@ -98,6 +101,10 @@ internal abstract class BloodExpressionParser(b: PsiBuilder) : BloodPatternParse
             bindsInBody = outer
         }
     }
+
+    /** Range of the last postfix chain through a call, a slice or another value nothing can be assigned to. */
+    private var computedStart: Int = -1
+    private var computedEnd: Int = -1
 
     /** Start of the last range [parseRange] built. */
     private var lastRangeStart: Int = -1
@@ -314,6 +321,8 @@ internal abstract class BloodExpressionParser(b: PsiBuilder) : BloodPatternParse
 
     private fun parsePostfixChain(literals: Boolean): Boolean {
         var m = mark()
+        val start = pos
+        var computed = false
         // `all { .. }` read as a name keeps its brace for the enclosing header.
         val headBeforeBrace = isExpressionHead(pos) && !atContextual("assert") && kind(pos + 1) === T.LBRACE
         val taggable = isPlainWord(pos) || atContextual("prop")
@@ -352,10 +361,11 @@ internal abstract class BloodExpressionParser(b: PsiBuilder) : BloodPatternParse
                     parseCallSuffix(literals)
                     m?.done(T.CALL_EXPR)
                     shape = Shape.CALL
+                    computed = true
                 }
                 at(T.LBRACKET) && !newlineBefore() -> {
                     outer = m?.precede()
-                    parseIndexSuffix()
+                    if (parseIndexSuffix()) computed = true
                     m?.done(T.INDEX_EXPR)
                     shape = Shape.OTHER
                 }
@@ -364,6 +374,7 @@ internal abstract class BloodExpressionParser(b: PsiBuilder) : BloodPatternParse
                     advance()
                     m?.done(T.PROPAGATE_EXPR)
                     shape = Shape.PROPAGATED
+                    computed = true
                 }
                 (nameBefore || shape == Shape.PINNED || shape == Shape.SPLICE && quoteDepth > 0) && isTypeArgumentStart() -> {
                     outer = m?.precede()
@@ -410,6 +421,10 @@ internal abstract class BloodExpressionParser(b: PsiBuilder) : BloodPatternParse
             first = false
         }
         m?.drop()
+        if (computed) {
+            computedStart = start
+            computedEnd = pos
+        }
         return true
     }
 
@@ -440,7 +455,8 @@ internal abstract class BloodExpressionParser(b: PsiBuilder) : BloodPatternParse
             val opensLiteral = when (braceShape()) {
                 BraceShape.FIELDS -> ifConditionReadsLiterals || isTestedByIs(pos)
                 BraceShape.SHORTHAND -> ifConditionReadsLiterals && isTestedByIs(pos)
-                BraceShape.OTHER -> false
+                // `if $T { ..$fields } is p`; `..$stmts;` would splice statements.
+                BraceShape.OTHER -> kind(pos + 1) === T.DOTDOT && isTestedByIs(pos) && kind(pos + 4) !== T.SEMICOLON
             }
             if (opensLiteral) return BraceSuffix.LITERAL
         }
@@ -884,16 +900,18 @@ internal abstract class BloodExpressionParser(b: PsiBuilder) : BloodPatternParse
         advance()
     }
 
-    private fun parseIndexSuffix() {
+    /** Parses `[index]`, or `[from..to]`, for which it returns true. */
+    private fun parseIndexSuffix(): Boolean {
         val close = closerOf(pos)
         advance() // [
         val m = mark()
         if (!atRangeOperator() && !parseExpression(range = false)) {
             m?.drop()
             skipToCloser(close)
-            return
+            return false
         }
-        if (atRangeOperator()) {
+        val slice = atRangeOperator()
+        if (slice) {
             val inclusive = at(T.DOTDOT_EQ)
             advance()
             if (!at(T.RBRACKET)) parseExpression(range = false)
@@ -906,6 +924,7 @@ internal abstract class BloodExpressionParser(b: PsiBuilder) : BloodPatternParse
             error("expected `]`, found ${foundText()}")
             skipToCloser(close)
         }
+        return slice
     }
 
     /**

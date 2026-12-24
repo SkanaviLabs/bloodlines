@@ -1,32 +1,32 @@
 # Verification
 
-Date: 2026-12-24, for 1.0.3, on uncommitted changes based on `5413c02`.
+Date: 2026-12-24, for 1.0.4 and Blood 0.0.22, on uncommitted changes based on `0c7d9ed`.
 
-All commands ran with `-PlocalIdePath="$HOME/Applications/IntelliJ IDEA.app"` and succeeded.
+All commands ran with `LOCAL_IDE_PATH="$HOME/Applications/IntelliJ IDEA.app"` and succeeded.
 
 ## Tests
 
-`./gradlew test`, run as three parallel parts in copies of the project: **722 tests**, 0 failures, 0 errors.
+`./gradlew test`: **725 tests**, 0 failures, 0 errors. Four of them do nothing in this run; the next section covers them.
 
-## Official Blood sources
+## Official Blood release
 
-`BloodCorpusTest` against `anomalyco/blood` v0.0.21: 5,959 files parsed, 0 with syntax errors. This was measured for 1.0.2; the parser is
-unchanged since.
+`scripts/check-blood-release.sh` with Blood 0.0.22:
 
-## File missing from the IDE index
-
-Reproduced in an isolated IDE: with the IDE closed, a file was moved out, the IDE was started and quit, and the file
-was moved back. The IDE's file type index then left it out, also after another restart. With the fix, the same
-project showed the duplicate declaration error again at the next start.
+- 5,994 source files parsed, 0 with syntax errors.
+- 1,069 sources from Blood's parser tests given to the compiler and the plugin: they differ on 48, all listed in
+  `src/test/resources/blood-known-disagreements.txt`. For 2 of them the plugin reports an error in valid code (closures
+  in `match` guards); for 46 it does not report an error the compiler does.
+- The compiler agrees with every sample in `BloodParserGrammarTest`.
+- Keywords, operators and prelude names match.
 
 ## Plugin Verifier
 
 `./gradlew buildPlugin verifyPluginProjectConfiguration verifyPluginStructure verifyPlugin`: **Compatible** with
-IU-263.9005.84 (IntelliJ IDEA 2026.3.2). Only the locally installed IDE was verified.
+IU-263.9005.84 (IntelliJ IDEA 2026.3.2). Only the locally installed IDE was verified. The built plugin's description
+names Blood 0.0.22.
 
 ## Not verified
 
-- In a sandbox IDE, only the features shown in `marketplace/screenshots/` were exercised, plus the editor colors in
-  the Islands Light theme.
-- `signPlugin` and `publishPlugin` were not run: there is no certificate or token.
-- The corpus check above was not rerun.
+- The changes were not tried by hand in an IDE.
+- Name resolution, type inference and completion of members have no comparison with the compiler.
+- `signPlugin` and `publishPlugin` were not run, and neither was the release workflow.

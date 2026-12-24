@@ -36,7 +36,7 @@ internal object BloodVocabulary {
 
     /** `@prelude` items of `std`, which resolve without a qualifier. */
     val PRELUDE_TYPES = listOf(
-        "Vec", "Option", "Result", "Map", "Set", "Box", "Ordering", "Shared", "Mutex", "Atomic", "NotFound",
+        "Vec", "Option", "Result", "Map", "Set", "Box", "Ordering", "Shared", "Mutex", "Atomic", "NotFound", "Malformed",
     )
     private val PRELUDE_TRAITS = listOf(
         "Eq", "Ord", "Hash", "Show", "Default", "Copy", "Clone", "Discard", "Storable", "Portable", "Shareable",

@@ -10,8 +10,9 @@ import com.intellij.psi.util.PsiTreeUtil
 import org.bloodlang.intellij.BloodTypes as T
 
 /**
- * Agreement with the parser of Blood 0.0.21. `blood check` accepts the syntax of
- * every sample in [ACCEPTED] and refuses every one in [REFUSED].
+ * Agreement with the parser of the supported Blood release. `blood check` accepts the syntax
+ * of every sample in [ACCEPTED] and refuses every one in [REFUSED];
+ * [BloodCompilerAgreementTest] confirms that with the compiler.
  */
 class BloodParserGrammarTest : BloodLightTestCase() {
 
@@ -160,7 +161,7 @@ class BloodParserGrammarTest : BloodLightTestCase() {
         assertTrue("Took $seconds s", seconds < 20)
     }
 
-    private companion object {
+    internal companion object {
         const val D = '$'
 
         val ACCEPTED = listOf(
@@ -296,6 +297,20 @@ class BloodParserGrammarTest : BloodLightTestCase() {
          while y < 10 { y += 1 }
          y }
         """,
+        """
+        fn f(a: u64, b: u64) requires a > 0 requires b > 0 {}
+        """,
+        """
+        fn f(xs: Vec<u64>, i: u64) { xs[i + 1] += 1 }
+        """,
+        """
+        struct P { x: u64 }
+        fn f(p: P) { p.x += 1
+         p.x = 2 }
+        """,
+        """
+        fn f() { scope(max_concurrency = 4u32) { () } }
+        """,
         )
 
         val REFUSED = listOf(
@@ -405,6 +420,23 @@ class BloodParserGrammarTest : BloodLightTestCase() {
         fn f(x: u64) -> u64 { x
          -1
          2 }
+        """,
+        """
+        fn f(a: u64, b: u64) requires a > 0, b > 0 {}
+        """,
+        """
+        fn g() -> Vec<u64> { [1] }
+        fn f() { g()[0] += 1 }
+        """,
+        """
+        fn f(x: Vec<u64>) { x[0..1] += 1 }
+        """,
+        """
+        const LIMIT: u64 = 2
+        fn f() { scope(max_concurrency = LIMIT) { () } }
+        """,
+        """
+        fn f() { scope(max_concurrency = 2.5) { () } }
         """,
         )
     }

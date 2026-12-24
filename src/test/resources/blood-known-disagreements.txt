@@ -1,0 +1,55 @@
+# Sources from Blood's own parser tests on which the plugin and the compiler still differ, one per line
+# (`\n` is a line break, `\\` a backslash). BloodCompilerAgreementTest fails for a difference that is not
+# listed here and for a line that no longer differs. Reviewed for Blood 0.0.22.
+
+# FALSE: valid code the plugin reports as an error. Fix these first.
+fn f() {\nmatch k { _ if a < |x| -> fn() -> A\n(c) => d > (0), _ => false }\n}
+fn f() {\nmatch k { _ if a < (b, |c| from { y }) => d > (0), _ => false }\n}
+
+# MISSED: code the compiler refuses and the plugin does not report.
+fn f() {\n[1; 0]\n}
+fn g() { S { a: 1, a: 2 } }
+fn g() { .{ a: 1, a: 2 } }
+fn f() {\n?4294967296: u8\n}
+fn f() {\n?1u32: u8\n}
+fn f() {\n$h3: u8\n}
+fn f() {\n$h0: Vec<U>\n}
+fn f() {\n1e3u32\n}
+fn f() {\n-129i8\n}
+fn f() {\n- 0x81i8\n}
+fn f() {\n-9223372036854775809i64\n}
+fn f() {\n-0x8000000000000001i64\n}
+fn f() { try (xs[i + 1] += step()?) }
+fn f() { try ((xs[i + 1] += step()?)) }
+fn f() { quote { xs[$i] += 1u64 } }
+fn f() { quote { xs[i + 1u64] += 1u64 } }
+fn f() { quote { a[f()].b += 1u64 } }
+fn f() { quote { $x.f += 1u64 } }
+fn f() { quote { x.$f += 1u64 } }
+fn h() { f(x: 1, x: 2) }
+extern service S { fn f(...x: u8, ...y: u8) = "f" }
+layer W: S { fn get() {} fn get() {} .. }
+fn f<T,T>() { x }
+struct S { a: A, a: B }
+enum E { Pair { x: X, x: Y } }
+enum E { A, A }
+trait T { fn a(); fn a(); }
+fn f(a: A, a: B) { a }
+fn f(r#_: u32, r#_: u32) { 1 }
+namespace demo;\n/// Doc.\n// note\n\nfn f() {}
+const N: u32 = 0x_1
+const N: u64 = 1__
+fn f() { quote { x[..$xs] } }
+fn f() { quote { C { ..$fs } } }
+fn f(s: u64, hi: u64) { quote { $s[..$hi] } }
+fn f() -> [u8; 5000000000] { [] }
+fn f(x: [A;4294967296]) {}
+fn f(x: simd<str,4>) {}
+fn f(x: simd<Pair,4>) {}
+fn f(x: simd<i32,4294967296>) {}
+fn f(x: simd<u32, 0>) {}
+fn f(x: simd<u32, 65>) {}
+fn f(x: simd<u32, 128>) {}
+fn f(x: [u8; 0b1_0000_0000_0000_0000_0000_0000_0000_0000]) {}
+fn f(x: simd<u32, 0o0>) {}
+fn f(x: simd<u32, 0b100_0001>) {}

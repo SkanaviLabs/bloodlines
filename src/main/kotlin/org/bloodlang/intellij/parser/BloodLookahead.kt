@@ -12,7 +12,7 @@ import org.bloodlang.intellij.BloodTypes as T
  * and whether a line-leading `|` starts a closure.
  *
  * Each answer follows the compiler's parser (`compiler/syntax/parse` of Blood
- * 0.0.21), because the same tokens have more than one plausible reading.
+ * 0.0.22), because the same tokens have more than one plausible reading.
  */
 internal abstract class BloodLookahead(b: PsiBuilder) : BloodTypeParser(b) {
 
@@ -245,7 +245,9 @@ internal abstract class BloodLookahead(b: PsiBuilder) : BloodTypeParser(b) {
         while (true) {
             if (kind(i) === T.RBRACE) return BraceShape.SHORTHAND
             if (kind(i) === T.DOTDOT) {
-                return if (atSpliceStart(i + 1) && i == open + 1) BraceShape.OTHER else BraceShape.FIELDS
+                // `..$stmts;` splices statements: only a block separates its entries with `;`.
+                val statements = atSpliceStart(i + 1) && (i == open + 1 || kind(i + 3) === T.SEMICOLON)
+                return if (statements) BraceShape.OTHER else BraceShape.FIELDS
             }
             if (!isName(i)) return BraceShape.OTHER
             when (kind(i + 1)) {

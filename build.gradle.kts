@@ -8,7 +8,7 @@ plugins {
 }
 
 group = "com.skanavi.bloodlines"
-version = "1.0.3"
+version = "1.0.4"
 
 /**
  * Optional path to an installed IntelliJ IDEA (2026.3+). Accepts either the
@@ -118,6 +118,12 @@ intellijPlatform {
         id = "com.skanavi.bloodlines"
         name = "bloodlines"
         version = project.version.toString()
+        // The description in plugin.xml names the supported Blood release as @BLOOD_VERSION@.
+        description = providers.fileContents(layout.projectDirectory.file("src/main/resources/META-INF/plugin.xml")).asText
+            .zip(providers.gradleProperty("bloodVersion")) { xml, bloodVersion ->
+                xml.substringAfter("<description><![CDATA[").substringBefore("]]></description>")
+                    .replace("@BLOOD_VERSION@", bloodVersion)
+            }
 
         ideaVersion {
             sinceBuild = "263"

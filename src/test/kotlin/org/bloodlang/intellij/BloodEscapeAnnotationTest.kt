@@ -5,7 +5,7 @@ package org.bloodlang.intellij
 
 import com.intellij.lang.annotation.HighlightSeverity
 
-/** Escape diagnostics. The accepted and refused spellings match `blood check` 0.0.21. */
+/** Escape diagnostics. The accepted and refused spellings match `blood check`. */
 class BloodEscapeAnnotationTest : BloodLightTestCase() {
 
     /** The highlighted text of each escape error in a function returning [literal]. */

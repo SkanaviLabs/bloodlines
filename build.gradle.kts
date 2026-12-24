@@ -1,3 +1,4 @@
+import groovy.json.JsonSlurper
 import org.jetbrains.intellij.platform.gradle.TestFrameworkType
 
 plugins {
@@ -6,8 +7,8 @@ plugins {
     id("org.jetbrains.intellij.platform")
 }
 
-group = "org.bloodlang.intellij"
-version = "0.1.0"
+group = "com.skanavi.bloodlines"
+version = "1.02"
 
 /**
  * Optional path to an installed IntelliJ IDEA (2026.3+). Accepts either the
@@ -38,6 +39,7 @@ dependencies {
             intellijIdea("2026.3.2")
         }
         testFramework(TestFrameworkType.Platform)
+        zipSigner()
     }
 
     // The IDE provides the Kotlin stdlib at runtime, so the IntelliJ Platform
@@ -60,11 +62,50 @@ kotlin {
 }
 
 tasks {
+    // The Apache License requires its text and the NOTICE to accompany binary distributions.
+    jar {
+        metaInf {
+            from("LICENSE", "NOTICE")
+        }
+    }
+
     test {
         useJUnit()
         testLogging {
             events("failed", "skipped")
             exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        }
+    }
+
+    // Unlike runIde, which starts a sandbox IDE, this uses the installed IDE with its own settings and projects.
+    register("runInstalledIde") {
+        group = "intellij platform"
+        description = "Installs the plugin into the IDE at localIdePath and starts it (macOS)."
+        val pluginZip = buildPlugin.flatMap { it.archiveFile }
+        val pluginsDirOverride = providers.gradleProperty("idePluginsDir").orNull?.let(::expandUser)
+        inputs.file(pluginZip)
+        doLast {
+            val ide = file(localIdePath ?: throw GradleException("Set -PlocalIdePath to the installed IDE."))
+            val pluginsDir = if (pluginsDirOverride != null) {
+                file(pluginsDirOverride)
+            } else {
+                val info = JsonSlurper().parse(ide.resolve("Contents/Resources/product-info.json")) as Map<*, *>
+                File(System.getProperty("user.home"), "Library/Application Support/JetBrains/${info["dataDirectoryName"]}/plugins")
+            }
+            // Replacing the files of a loaded plugin breaks the running IDE.
+            val launcher = ide.resolve("Contents/MacOS").path
+            if (pluginsDirOverride == null &&
+                ProcessHandle.allProcesses().anyMatch { it.info().command().orElse("").startsWith("$launcher/") }
+            ) {
+                throw GradleException("${ide.name} is running. Quit it and run this task again.")
+            }
+            val target = pluginsDir.resolve(rootProject.name)
+            target.deleteRecursively()
+            ant.withGroovyBuilder { "unzip"("src" to pluginZip.get().asFile, "dest" to pluginsDir) }
+            logger.lifecycle("Installed ${rootProject.name} into $target")
+            if (pluginsDirOverride == null) {
+                ProcessBuilder("open", "-a", ide.path).inheritIO().start().waitFor()
+            }
         }
     }
 }
@@ -74,8 +115,8 @@ intellijPlatform {
 
     pluginConfiguration {
         // Plugin IDs must not contain the word "intellij" (verifyPluginStructure).
-        id = "org.bloodlang.blood"
-        name = "Blood Language Support"
+        id = "com.skanavi.bloodlines"
+        name = "bloodlines"
         version = project.version.toString()
 
         ideaVersion {
@@ -84,9 +125,19 @@ intellijPlatform {
         }
 
         vendor {
-            name = "Blood Language Community"
-            url = "https://blood-lang.org/"
+            name = "AI Security Engineering LLC d/b/a Skanavi Labs"
         }
+    }
+
+    // Secrets come from the environment only; see marketplace/PUBLISHING.md.
+    signing {
+        certificateChain = providers.environmentVariable("CERTIFICATE_CHAIN")
+        privateKey = providers.environmentVariable("PRIVATE_KEY")
+        password = providers.environmentVariable("PRIVATE_KEY_PASSWORD")
+    }
+
+    publishing {
+        token = providers.environmentVariable("PUBLISH_TOKEN")
     }
 
     pluginVerification {

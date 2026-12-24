@@ -1,3 +1,6 @@
+// Copyright 2026 Stanislav Yurin, AI Security Engineering LLC d/b/a Skanavi Labs
+// SPDX-License-Identifier: Apache-2.0
+
 package org.bloodlang.intellij.refactoring.delete
 
 import com.intellij.openapi.application.ReadAction
@@ -65,9 +68,8 @@ class BloodSafeDeleteAnalysis(
     fun describeProblems(): String {
         val lines = ArrayList<String>()
         lines.addAll(conflicts)
-        if (usages.isNotEmpty()) {
-            for (usage in usages) lines.add("• ${usage.describe()}")
-        }
+        // Each usage already has its own conflict line.
+        if (lines.isEmpty()) for (usage in usages) lines.add("• ${usage.describe()}")
         if (lines.isEmpty() && !supported) lines.add("This element cannot be safely deleted by the Blood plugin.")
         return lines.joinToString("\n")
     }

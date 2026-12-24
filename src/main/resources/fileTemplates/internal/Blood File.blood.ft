@@ -1,0 +1,4 @@
+#if ($NAMESPACE && $NAMESPACE != "")
+namespace $NAMESPACE
+
+#end

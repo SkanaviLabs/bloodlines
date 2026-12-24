@@ -1,0 +1,27 @@
+namespace shop.cart
+
+/// A line in the shopping cart.
+///
+/// `price` is in **cents**, so totals never round.
+pub struct Line {
+    sku: str
+    price: u64
+    qty: u64 = 1
+}
+
+pub enum Status {
+    Open
+    Paid { at: u64 }
+    Shipped { tracking: str }
+}
+
+pub struct OutOfStock { sku: str }
+
+/// Price of the whole line, in cents.
+pub fn Line.total(line: Line) -> u64 requires line.qty > 0 {
+    line.price * line.qty
+}
+
+pub fn Line.label(line: Line) -> str {
+    "${line.qty} x ${line.sku}"
+}

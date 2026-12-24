@@ -1,3 +1,6 @@
+// Copyright 2026 Stanislav Yurin, AI Security Engineering LLC d/b/a Skanavi Labs
+// SPDX-License-Identifier: Apache-2.0
+
 package org.bloodlang.intellij.refactoring.delete
 
 import com.intellij.openapi.actionSystem.DataContext
@@ -39,13 +42,9 @@ class BloodSafeDeleteHandler : com.intellij.refactoring.RefactoringActionHandler
         val outcome = processor.deleteTarget(target)
         if (outcome is BloodSafeDeleteOutcome.Refused) {
             val problems = outcome.analysis.describeProblems()
-            val usageSummary = if (outcome.analysis.usages.isEmpty()) "" else
-                "\n\nUsages found (${outcome.analysis.usages.size}):\n" +
-                    outcome.analysis.usages.take(20).joinToString("\n") { "  • ${it.describe()}" } +
-                    if (outcome.analysis.usages.size > 20) "\n  … and ${outcome.analysis.usages.size - 20} more" else ""
             Messages.showWarningDialog(
                 project,
-                "Safe Delete refused: the declaration was not deleted.\n\n$problems$usageSummary",
+                "Safe Delete refused: the declaration was not deleted.\n\n$problems",
                 "Safe Delete (Blood)",
             )
         }

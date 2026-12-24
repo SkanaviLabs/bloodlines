@@ -1,6 +1,6 @@
 import org.jetbrains.intellij.platform.gradle.extensions.intellijPlatform
 
-rootProject.name = "ideablood"
+rootProject.name = "bloodlines"
 
 plugins {
     id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"

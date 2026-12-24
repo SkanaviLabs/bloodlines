@@ -1,58 +1,65 @@
 <!--
-  Plugin descriptor for Blood Language Support.
+  Plugin descriptor for bloodlines.
   See https://plugins.jetbrains.com/docs/intellij/plugin-configuration-file.html
 -->
 <idea-plugin xmlns:xi="http://www.w3.org/2001/XInclude">
-    <id>org.bloodlang.blood</id>
-    <name>Blood Language Support</name>
-    <vendor url="https://blood-lang.org/">Blood Language Community</vendor>
+    <id>com.skanavi.bloodlines</id>
+    <name>bloodlines</name>
+    <vendor>AI Security Engineering LLC d/b/a Skanavi Labs</vendor>
 
     <description><![CDATA[
-        <p>Native IntelliJ IDEA support for the <a href="https://blood-lang.org/">Blood</a> programming
-        language (<code>.blood</code> source files, <code>package.blood</code> and
-        <code>workspace.blood</code> manifests).</p>
-        <ul>
-            <li><b>Syntax highlighting</b> for reserved and contextual keywords in their keyword positions,
-                doc and line comments, numbers, characters, ordinary/interpolated/raw/block/byte/C strings,
-                <code>$</code> splice tokens, <code>@#hex</code> pins, attributes, raw identifiers, operators
-                and brackets, plus a Blood colour settings page. String interpolation holes
-                (<code>$name</code>, <code>${expr}</code>) are highlighted as code.</li>
-            <li><b>Full expression parsing and syntax diagnostics</b> with Pratt-style operator precedence,
-                calls, field and index expressions, generic applications and trailing closures, struct
-                literals and field labels, <code>match</code>/<code>try</code>/<code>catch</code>/<code>if</code>/
-                <code>loop</code> expressions, <code>move</code>, tagged strings and leading-dot variants.
-                Syntax errors are annotated and the parser recovers to the next statement or declaration.</li>
-            <li><b>Go to declaration</b> for all top-level declarations (functions, structs, enums, constants,
-                type aliases, traits, services, layers, bundles, companions), parameters, type parameters,
-                destructuring binders, <code>let</code>/<code>for</code>/<code>loop</code> binders and
-                match/catch/closure/<code>if</code>/<code>while ... is</code> binders, with lexical shadowing,
-                cross-file same-namespace resolution and raw identifiers. Semantic type inference resolves
-                fields, methods, impl/trait/service/layer operations, companions, call chains,
-                <code>self</code>/<code>Self</code>, generics, prelude types, <code>Type&lt;T&gt;.member</code>,
-                control-flow result types, <code>catch</code> binders, <code>move</code>, tagged strings,
-                leading-dot variants, field labels/shorthand fields and references inside interpolation
-                holes.</li>
-            <li><b>Find Usages and Rename</b> for top-level declarations, companions, struct fields, enum
-                variants, trait/service/layer/impl operations, parameters, type parameters, local and
-                destructuring binders, field labels/shorthand, leading-dot variants and interpolation
-                references, with Blood identifier validation and a line-commenter for Ctrl+/.</li>
-            <li><b>Safe Delete</b> with usage and conflict reporting, <b>Extract Variable</b> into the
-                enclosing block, and <b>Extract Function</b> from expressions or statements with inferred
-                typed parameters and return types; also available through the platform refactoring entry
-                points and the Blood Refactorings submenu.</li>
-            <li><b>Duplicate declaration diagnostics</b> annotate names declared more than once in a
-                package, and public names declared in several packages, backed by an incremental project index with an
-                index-independent workspace fallback during dumb mode.</li>
-            <li><b>Code completion</b> for names in scope, namespace declarations, members after
-                <code>.</code>, leading-dot variants, struct-literal field labels and keywords.</li>
-            <li><b>Editor support</b>: bracket and quote pairing, code folding, structure view, breadcrumbs,
-                Go to Class/Symbol, indentation and <code>///</code> continuation on Enter, and errors for
-                invalid string escapes.</li>
-        </ul>
-        <p>The plugin is self-contained: lexing, parsing, type inference, resolution, diagnostics and
-        refactorings run natively on the IntelliJ Platform without the <code>blood</code> compiler or a
-        language server.</p>
+<p><b>Blood language support for IntelliJ IDEA</b>: highlighting, navigation, type-aware completion and safe
+refactorings for <code>.blood</code> files, including <code>package.blood</code> and <code>workspace.blood</code>.</p>
+<p>Everything runs natively in the IDE. <b>No compiler, toolchain or language server to install.</b></p>
+
+<h2>Read</h2>
+<ul>
+<li><b>Syntax highlighting</b> that knows contextual keywords, attributes, every string flavour and the code
+inside <code>$name</code> and <code>${expr}</code> interpolation, with its own color scheme page.</li>
+<li><b>Hover documentation</b> with signatures, inferred types and Markdown from <code>///</code> comments.</li>
+<li><b>Structure view, breadcrumbs, folding</b> and declaration icons.</li>
+</ul>
+
+<h2>Navigate</h2>
+<ul>
+<li><b>Go to Declaration</b> across files, through method chains, generics, companions, trait, service and layer
+operations, pattern binders and leading-dot variants.</li>
+<li><b>Find Usages</b>, <b>Go to Class</b> and <b>Go to Symbol</b>.</li>
+</ul>
+
+<h2>Write</h2>
+<ul>
+<li><b>Completion</b> for names in scope, members after <code>.</code>, enum variants, struct field labels and
+keywords.</li>
+<li><b>Errors as you type</b>: syntax errors with recovery, invalid string escapes and duplicate
+declarations.</li>
+<li><b>Smart typing</b>: bracket and quote pairing, indentation, <code>///</code> continuation and line comments.</li>
+<li><b>New | Blood File</b> with the package namespace filled in.</li>
+</ul>
+
+<h2>Refactor</h2>
+<ul>
+<li><b>Rename</b> with conflict detection, covering shorthand fields, operation implementations and
+interpolated references.</li>
+<li><b>Extract Variable</b> and <b>Extract Function</b> with inferred parameter and return types, and
+<code>needs</code>/<code>fails</code> clauses.</li>
+<li><b>Safe Delete</b> that checks usages, call sites and implementations first.</li>
+</ul>
+
+<p>Parses the Blood 0.0.21 grammar. There is no code formatter, compiler integration or debugger.</p>
+<p><a href="https://blood-lang.org/">About the Blood language</a> · Open source under the
+<a href="https://www.apache.org/licenses/LICENSE-2.0">Apache License 2.0</a> <br/>Copyright 2026 Stanislav Yurin, AI Security Engineering LLC d/b/a Skanavi Labs</p>
     ]]></description>
+
+    <change-notes><![CDATA[
+<p><b>1.02: first Marketplace release</b></p>
+<ul>
+<li>Syntax highlighting, syntax diagnostics and a parser for the Blood 0.0.21 grammar.</li>
+<li>Type-aware Go to Declaration, Find Usages, completion and hover documentation.</li>
+<li>Rename, Extract Variable, Extract Function and Safe Delete.</li>
+<li>Structure view, breadcrumbs, folding, Go to Class/Symbol, smart typing and New | Blood File.</li>
+</ul>
+    ]]></change-notes>
 
     <depends>com.intellij.modules.platform</depends>
 
@@ -148,7 +155,25 @@
 
         <gotoSymbolContributor
             implementation="org.bloodlang.intellij.editor.BloodGotoSymbolContributor"/>
+
+        <platform.backend.documentation.targetProvider
+            implementation="org.bloodlang.intellij.documentation.BloodDocumentationTargetProvider"/>
+
+        <platform.backend.documentation.psiTargetProvider
+            implementation="org.bloodlang.intellij.documentation.BloodPsiDocumentationTargetProvider"/>
+
+        <!-- Text: fileTemplates/internal/Blood File.blood.ft -->
+        <internalFileTemplate name="Blood File"/>
     </extensions>
+
+    <actions>
+        <action id="Blood.NewFile"
+                class="org.bloodlang.intellij.newfile.BloodNewFileAction"
+                text="Blood File"
+                description="Create a Blood file in the namespace of its package">
+            <add-to-group group-id="NewGroup" anchor="after" relative-to-action="NewFile"/>
+        </action>
+    </actions>
 
     <!-- Safe Delete and Extract Variable/Function registrations. -->
     <xi:include href="blood-refactoring.xml"/>

@@ -1,3 +1,6 @@
+// Copyright 2026 Stanislav Yurin, AI Security Engineering LLC d/b/a Skanavi Labs
+// SPDX-License-Identifier: Apache-2.0
+
 package org.bloodlang.intellij
 
 import com.intellij.openapi.application.ReadAction
@@ -63,6 +66,7 @@ class BloodAmbiguityTest : BloodLightTestCase() {
     // ------------------------------------------------------------------
 
     fun testDuplicatePublicDeclarationsAreGroupedWithKindVisibilityAndFiles() {
+        myFixture.addFileToProject("package.blood", "Package { name: \"app\" }\n")
         val fileA = addBlood("a.blood", "namespace dup\npub fn clash() -> u64 { 1 }\n")
         val fileB = addBlood("b.blood", "namespace dup\npub fn clash() -> u64 { 2 }\n")
 
@@ -84,6 +88,7 @@ class BloodAmbiguityTest : BloodLightTestCase() {
     }
 
     fun testDuplicateGroupsIgnoreVisibilityAndKindAndExposeAnnotations() {
+        myFixture.addFileToProject("package.blood", "Package { name: \"app\" }\n")
         addBlood("a.blood", "namespace dup\npub fn clash() -> u64 { 1 }\npriv fn hidden() -> u64 { 2 }\n")
         addBlood("b.blood", "namespace dup\npub struct clash { x: u64 }\npub fn hidden() -> u64 { 3 }\n")
         addBlood("c.blood", "namespace dup\npriv fn hidden() -> u64 { 4 }\n")
@@ -110,6 +115,7 @@ class BloodAmbiguityTest : BloodLightTestCase() {
     }
 
     fun testDuplicateDiagnosticHookReceivesGroupsWhenSnapshotUpdates() {
+        myFixture.addFileToProject("package.blood", "Package { name: \"app\" }\n")
         addBlood("a.blood", "namespace dup\npub fn clash() -> u64 { 1 }\n")
         addBlood("b.blood", "namespace dup\npub fn clash() -> u64 { 2 }\n")
         val received = AtomicReference<List<DuplicateDeclarationGroup>>(emptyList())

@@ -1,0 +1,35 @@
+namespace shop.cart
+
+const FREE_SHIPPING: u64 = 5000
+
+pub trait Priced {
+    fn cents(x: Self) -> u64;
+}
+
+impl Priced for Line {
+    fn cents(x: Line) -> u64 { x.total() }
+}
+
+fn reserve(line: Line) -> Line fails { OutOfStock } {
+    if line.qty > 100 { fail OutOfStock { sku: line.sku } } else { line }
+}
+
+pub fn shipping(subtotal: u64) -> u64 {
+    if subtotal >= FREE_SHIPPING { 0 } else { 499 }
+}
+
+pub fn checkout(first: Line, second: Line) -> str {
+    let subtotal = first.total() + second.total()
+    let due = subtotal + shipping(subtotal)
+    let status = if due > 0 { Status.Open } else { Status.Paid { at: due } }
+    let note = match status {
+        .Open => "awaiting payment",
+        .Paid { at } => "paid at $at",
+        .Shipped { tracking } => "shipped: $tracking",
+    }
+    "${first.label()}: $due cents, $note"
+}
+
+test "free shipping over the threshold" {
+    assert shipping(9000) == 0
+}

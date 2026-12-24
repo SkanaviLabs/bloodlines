@@ -1,4 +1,4 @@
-# Blood Language Support for IntelliJ IDEA
+# bloodlines: Blood for IntelliJ IDEA
 
 Native IntelliJ IDEA support for the [Blood](https://blood-lang.org/) programming language:
 `.blood` source files, including `package.blood` and `workspace.blood` manifests.
@@ -81,10 +81,20 @@ refactoring are implemented natively on the IntelliJ Platform.
   struct-literal and pattern field labels, and keywords, also while the IDE is indexing.
 - **Editor support**: bracket and quote pairing, code folding, structure view, breadcrumbs, Go to
   Class/Symbol, and indentation and `///` continuation on Enter. There is no code formatter.
+- **Hover and Quick Documentation**: the signature, the `///` comment rendered as Markdown, and the namespace
+  or owner. Types list their members, locals, `self` and prelude members show their inferred type, and a
+  generic field also shows its type at that usage. Works while the IDE is indexing.
+- **New | Blood File** creates a file that starts with the namespace of its package: the one the neighbouring
+  files share, otherwise that of the parent folders up to the package root, otherwise the `name` in
+  `package.blood`. Folder names are not appended, because Blood subfolders keep their parent's namespace. The
+  text can be changed under **Settings | Editor | File and Code Templates | Code**.
 - **Duplicate declaration diagnostics**: a package may declare each qualified name once, whatever its kind
-  or visibility, and public names are unique across packages. Violations are annotated as errors on their name identifier, using the current project snapshot in both
+  or visibility. Without a `package.blood`, only duplicates within one file are reported. Violations are annotated as errors on their name identifier, using the current project snapshot in both
   smart and dumb mode; resolution follows the same duplicate-selection rules and leaves ambiguous names
   unresolved.
+
+Screenshots are in [`marketplace/screenshots/`](marketplace/screenshots); release steps are in
+[`marketplace/PUBLISHING.md`](marketplace/PUBLISHING.md).
 
 ## Requirements
 
@@ -100,7 +110,7 @@ refactoring are implemented natively on the IntelliJ Platform.
    ./gradlew buildPlugin
    ```
 
-   The distributable is written to `build/distributions/ideablood-0.1.0.zip`.
+   The distributable is written to `build/distributions/bloodlines-1.02.zip`.
 
 2. In IntelliJ IDEA, open **Settings | Plugins**, click the gear icon, choose
    **Install Plugin from Disk…**, select the ZIP, and restart the IDE when prompted.
@@ -114,6 +124,7 @@ is 2.4.10.
 ./gradlew test                                  # lexer, AST/parser, inference, resolution, interpolation, refactoring and index tests
 ./gradlew buildPlugin                           # build the installable ZIP
 ./gradlew runIde                                # launch a sandbox IDE with the plugin installed
+./gradlew runInstalledIde -PlocalIdePath=...    # install into your own IDE and start it (macOS; quit the IDE first)
 ./gradlew verifyPluginProjectConfiguration verifyPluginStructure
 ./gradlew verifyPlugin                          # run JetBrains Plugin Verifier
 ```
@@ -149,9 +160,9 @@ it, `verifyPlugin` uses `recommended()`, which may query/download other IDE buil
 
 ### Distribution contents
 
-`buildPlugin` produces `build/distributions/ideablood-0.1.0.zip`, containing
-`ideablood/lib/ideablood-0.1.0.jar`. The jar bundles classes, `META-INF/plugin.xml`, the Blood icon and the
-colour-settings preview text. It does **not** bundle `kotlin-stdlib` (or coroutines): the IntelliJ
+`buildPlugin` produces `build/distributions/bloodlines-1.02.zip`, containing
+`bloodlines/lib/bloodlines-1.02.jar`. The jar bundles classes, `META-INF/plugin.xml`, `META-INF/LICENSE`,
+`META-INF/NOTICE`, the Blood icon and the colour-settings preview text. It does **not** bundle `kotlin-stdlib` (or coroutines): the IntelliJ
 Platform provides them at runtime and the IntelliJ Platform Gradle Plugin excludes them from plugin
 distributions by default. `kotlin.stdlib.default.dependency=false` disables the Kotlin plugin's implicit
 stdlib dependency, while `build.gradle.kts` declares `implementation(kotlin("stdlib"))` explicitly so
@@ -171,6 +182,8 @@ compilation and tests see it.
 | Find Usages / Rename | `findusages/BloodFindUsagesProvider.kt`, `refactoring/BloodRenamePsiElementProcessor.kt`, `refactoring/BloodNamesValidator.kt`, `refactoring/BloodRefactoringSupportProvider.kt` |
 | Refactorings | `refactoring/delete/` (Safe Delete processor, delegate, handlers and action), `refactoring/extract/` (Extract Variable, Extract Function, handlers, actions and selection analysis), `refactoring/extract/BloodRefactorPsi.kt` |
 | Editor | `editor/` (completion, brace matcher, quotes, Enter and indentation, folding, structure view, breadcrumbs, Go to Class/Symbol), `BloodCommenter.kt` (line comments only) |
+| Hover | `documentation/BloodDocumentationTarget.kt`, `documentation/BloodDocumentationRenderer.kt` |
+| New file | `newfile/BloodNewFileAction.kt`, `newfile/BloodNamespaceSuggester.kt`, `resources/fileTemplates/internal/Blood File.blood.ft` |
 | Registration | `src/main/resources/META-INF/plugin.xml` and `src/main/resources/META-INF/blood-refactoring.xml` (XInclude for Safe Delete and Extract actions) |
 
 Resolution order for an identifier or the first segment of a dotted path:
@@ -207,7 +220,7 @@ snapshot is served. Per-file declaration contributions are cached and rebuilt on
 edited or created; PSI and VFS listeners mark changed, deleted, moved and renamed files dirty, while
 project content-root changes reset the cache. Smart and fallback snapshots share the same per-file
 contributions, so entering or leaving dumb mode retains declaration data. Duplicate declarations are
-grouped by qualified name within a package, and across packages for public names, from the current snapshot; every declaration in a
+grouped by qualified name within a package, from the current snapshot; every declaration in a
 duplicate group receives an error annotation on its name identifier, and lookups that cannot select a
 single legal declaration remain unresolved instead of choosing one arbitrarily.
 
@@ -221,3 +234,9 @@ field, arm and declaration boundaries so subsequent code remains usable. The plu
 project's Blood files directly and is self-contained: lexing, parsing, semantic inference, resolution,
 diagnostics and refactorings run on the IntelliJ Platform without invoking the `blood` compiler or a
 language server.
+
+## License
+
+Copyright 2026 Stanislav Yurin, AI Security Engineering LLC d/b/a Skanavi Labs.
+
+Licensed under the [Apache License, Version 2.0](LICENSE). See also [NOTICE](NOTICE).

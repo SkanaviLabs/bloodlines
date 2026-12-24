@@ -1,0 +1,16 @@
+namespace shop.cart
+
+const RETRIES = 3
+
+pub fn greet(name: str) -> str {
+    let banner = "welcome\q $name"
+    banner
+}
+
+pub fn shipping(weight: u64) -> u64 {
+    weight * 12
+}
+
+pub fn broken(x: u64) -> u64 {
+    let y = x +
+}

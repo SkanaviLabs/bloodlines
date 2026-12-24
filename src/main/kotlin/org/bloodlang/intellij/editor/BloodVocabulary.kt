@@ -1,3 +1,6 @@
+// Copyright 2026 Stanislav Yurin, AI Security Engineering LLC d/b/a Skanavi Labs
+// SPDX-License-Identifier: Apache-2.0
+
 package org.bloodlang.intellij.editor
 
 /** Words completion can offer, grouped by the grammar position in which the compiler accepts them. */

@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.02]
+
 ### Added
 
 - Code completion for names in scope, namespace declarations, members after `.`, leading-dot variants of the
@@ -15,21 +17,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Code folding for bodies, member lists, runs of doc comments and block strings.
 - Structure view, breadcrumbs and icons for declarations.
 - Go to Class and Go to Symbol.
+- Hover and Quick Documentation with signatures, inferred types and `///` comments.
+- A New | Blood File action that fills in the namespace of the package.
 - Indentation on Enter and for a closing bracket typed on its own line, and continuation of `///` comments.
   Token spacing and string content are never changed.
 - Errors for string, byte string, C string and character escapes that the compiler refuses.
 - Continuous integration that tests, builds and verifies the plugin.
+- A `runInstalledIde` Gradle task that installs the plugin into your own IDE and starts it (macOS).
 - An opt-in test that parses a checkout of the Blood repository (`BLOOD_CORPUS`).
+- Apache License 2.0, with `LICENSE` and `NOTICE` included in the plugin jar.
 
 ### Changed
 
+- The plugin is now called **bloodlines** (previously Blood Language Support).
 - The parser was rewritten against the Blood 0.0.21 grammar. All 5,959 files of the official repository parse
   without errors; before, about half of the files checked reported false ones, including `package.blood`.
 - Syntax that Blood refuses is now reported, for example destructuring parameters, `self` parameters, inherent
   `impl` blocks and constants without a type.
 - A package may declare each name once, whatever its kind or visibility. Duplicates were only reported when
-  kind and visibility matched.
+  kind and visibility matched. Equal names in different packages, such as generated copies, are not reported,
+  and a name resolves to the declaration of its own package first.
 - Files in directories such as `build` and `generated` are indexed unless the IDE excludes them.
+- The plugin vendor is now AI Security Engineering LLC d/b/a Skanavi Labs.
+- The plugin ID is now `com.skanavi.bloodlines`.
 
 ### Fixed
 

@@ -1,3 +1,6 @@
+// Copyright 2026 Stanislav Yurin, AI Security Engineering LLC d/b/a Skanavi Labs
+// SPDX-License-Identifier: Apache-2.0
+
 package org.bloodlang.intellij.index
 
 import com.intellij.psi.PsiFile
@@ -186,7 +189,7 @@ object BloodDeclarationSelector {
         candidates: List<BloodTopLevelDecl>,
         referenceFile: PsiFile,
     ): BloodCandidateSelection {
-        val ordered = deterministicOrder(candidates)
+        val ordered = deterministicOrder(ownPackageFirst(candidates, referenceFile))
         if (ordered.isEmpty()) return unresolved(BloodSelectionMode.SAME_NAMESPACE_UNQUALIFIED, ordered, referenceFile, BloodSelectionReason.NO_CANDIDATES)
 
         val sameFile = ordered.filter { it.file === referenceFile }
@@ -231,7 +234,7 @@ object BloodDeclarationSelector {
         candidates: List<BloodTopLevelDecl>,
         referenceFile: PsiFile,
     ): BloodCandidateSelection {
-        val ordered = deterministicOrder(candidates)
+        val ordered = deterministicOrder(ownPackageFirst(candidates, referenceFile))
         if (ordered.isEmpty()) return unresolved(BloodSelectionMode.QUALIFIED_NAME, ordered, referenceFile, BloodSelectionReason.NO_CANDIDATES)
 
         val public = ordered.filter { it.isPublic }
@@ -270,7 +273,7 @@ object BloodDeclarationSelector {
         candidates: List<BloodTopLevelDecl>,
         referenceFile: PsiFile,
     ): BloodCandidateSelection {
-        val ordered = deterministicOrder(candidates)
+        val ordered = deterministicOrder(ownPackageFirst(candidates, referenceFile))
         if (ordered.isEmpty()) return unresolved(BloodSelectionMode.COMPANION_MEMBER, ordered, referenceFile, BloodSelectionReason.NO_CANDIDATES)
 
         val sameRefFile = ordered.filter { it.file === referenceFile }
@@ -293,6 +296,12 @@ object BloodDeclarationSelector {
             return unresolved(BloodSelectionMode.COMPANION_MEMBER, ordered, referenceFile, BloodSelectionReason.AMBIGUOUS_PUBLIC_DUPLICATES)
         }
         return unresolved(BloodSelectionMode.COMPANION_MEMBER, ordered, referenceFile, BloodSelectionReason.PRIVATE_NOT_VISIBLE_FROM_REFERENCE_FILE)
+    }
+
+    /** The reference file's package hides equal names of other packages, such as copies of itself. */
+    private fun ownPackageFirst(candidates: List<BloodTopLevelDecl>, referenceFile: PsiFile): List<BloodTopLevelDecl> {
+        if (candidates.size < 2) return candidates
+        return candidates.filter { BloodPackages.samePackage(it.file, referenceFile) }.ifEmpty { candidates }
     }
 
     private fun deterministicOrder(candidates: List<BloodTopLevelDecl>): List<BloodTopLevelDecl> =
@@ -323,7 +332,7 @@ object BloodDeclarationDiagnostics {
 
     /**
      * Finds conflicting declarations. A package declares a qualified name once,
-     * whatever the kind or visibility, and a public name is unique across packages;
+     * whatever the kind or visibility;
      * a private name in one package does not conflict with another package's.
      * Results and member lists are deterministically sorted.
      */
@@ -352,12 +361,14 @@ object BloodDeclarationDiagnostics {
         return groups
     }
 
-    /** Packages that export the name conflict with each other; every other package stands alone. */
-    private fun conflictingSets(declarations: List<BloodTopLevelDecl>): List<List<BloodTopLevelDecl>> {
-        val byPackage = declarations.groupBy { BloodPackages.rootOf(it.file) }.values
-        val (exporting, internal) = byPackage.partition { members -> members.any { it.isPublic } }
-        return (internal + listOf(exporting.flatten())).filter { it.size > 1 }
-    }
+    /**
+     * Declarations conflict within one package. A project can hold unrelated programs, such as
+     * generated copies of a package, so equal names in different packages are no error here.
+     * Without a `package.blood` nothing tells which files are built together, so only
+     * declarations of the same file conflict.
+     */
+    private fun conflictingSets(declarations: List<BloodTopLevelDecl>): List<List<BloodTopLevelDecl>> =
+        declarations.groupBy { BloodPackages.rootOf(it.file) ?: it.file }.values.filter { it.size > 1 }
 
     fun findDuplicateGroups(declarations: Collection<BloodTopLevelDecl>): List<DuplicateDeclarationGroup> =
         findDuplicateGroups(declarations.groupBy { it.qualifiedName })

@@ -6,52 +6,7 @@ All commands ran with `-PlocalIdePath="$HOME/Applications/IntelliJ IDEA.app"` an
 
 ## Tests
 
-`./gradlew test --rerun`: **686 tests across 39 suites**, 0 failures, 0 errors, 0 skipped.
-
-| Suite | Tests |
-| --- | ---: |
-| AdvancedAstSemantics | 8 |
-| Ambiguity | 11 |
-| Completion | 29 |
-| ContextualKeywordAst | 7 |
-| Corpus | 1 |
-| DestructuringParameter | 9 |
-| DumbModeProjectIndex | 5 |
-| DuplicateDeclarationAnnotator | 11 |
-| EditorStructure | 12 |
-| EscapeAnnotation | 4 |
-| ExpressionAst | 21 |
-| ExtractFunction | 25 |
-| ExtractVariable | 23 |
-| FieldLabelReference | 18 |
-| FindUsagesRename | 24 |
-| Highlighting | 9 |
-| InterpolationHighlighting | 2 |
-| InterpolationParser | 13 |
-| InterpolationRename | 9 |
-| InterpolationResolution | 7 |
-| Lexer | 37 |
-| MemberRename | 15 |
-| MemberResolution | 49 |
-| NamesValidator | 3 |
-| Parser | 19 |
-| ParserConformance | 21 |
-| ParserGrammar | 14 |
-| ParserRegression | 4 |
-| ProjectIndex | 12 |
-| RefactoringRegistration | 4 |
-| RefactoringSafety | 25 |
-| RenameSafety | 17 |
-| Resolution | 64 |
-| ResolutionRegression | 6 |
-| SafeDelete | 28 |
-| SemanticsRegression | 25 |
-| SyntaxError | 20 |
-| TypeInference | 55 |
-| Typing | 20 |
-| **Total** | **686** |
-
-Suite names omit the `Blood` prefix and `Test` suffix. `Corpus` does nothing unless `BLOOD_CORPUS` is set.
+`./gradlew test --rerun`: **713 tests**, 0 failures, 0 errors, 0 skipped.
 
 ## Official Blood sources
 
@@ -64,5 +19,7 @@ IU-263.9005.84 (IntelliJ IDEA 2026.3.2). Only the locally installed IDE was veri
 
 ## Not verified
 
-- The plugin was not tried in a running IDE (`runIde`).
+- In a sandbox IDE, only the features shown in `marketplace/screenshots/` were exercised.
+- `signPlugin` and `publishPlugin` were not run: there is no certificate or token.
+- The corpus check below was not rerun.
 - The GitHub Actions workflow has not run.

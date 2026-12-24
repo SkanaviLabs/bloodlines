@@ -1,3 +1,6 @@
+// Copyright 2026 Stanislav Yurin, AI Security Engineering LLC d/b/a Skanavi Labs
+// SPDX-License-Identifier: Apache-2.0
+
 package org.bloodlang.intellij
 
 import com.intellij.codeInsight.daemon.impl.AnnotationHolderImpl
@@ -78,6 +81,7 @@ class BloodDuplicateDeclarationAnnotatorTest : BloodLightTestCase() {
     // ------------------------------------------------------------------
 
     fun testDuplicatePublicDeclarationsAcrossFilesAreAnnotatedAtNameIdentifier() {
+        myFixture.addFileToProject("package.blood", "Package { name: \"app\" }\n")
         val fileA = addBlood("a.blood", "namespace dup\npub fn clash() -> u64 { 1 }\n")
         val fileB = addBlood("b.blood", "namespace dup\npub fn clash() -> u64 { 2 }\n")
 
@@ -112,6 +116,7 @@ class BloodDuplicateDeclarationAnnotatorTest : BloodLightTestCase() {
     // ------------------------------------------------------------------
 
     fun testDuplicatePrivateDeclarationsAreAnnotated() {
+        myFixture.addFileToProject("package.blood", "Package { name: \"app\" }\n")
         val fileA = addBlood("p1.blood", "namespace dup\npriv fn hidden() -> u64 { 1 }\n")
         val fileB = addBlood("p2.blood", "namespace dup\npriv fn hidden() -> u64 { 2 }\n")
 
@@ -130,6 +135,7 @@ class BloodDuplicateDeclarationAnnotatorTest : BloodLightTestCase() {
     }
 
     fun testPublicAndPrivateDeclarationsWithSameNameAreDuplicates() {
+        myFixture.addFileToProject("package.blood", "Package { name: \"app\" }\n")
         val fileA = addBlood("pub.blood", "namespace dup\npub fn mixed() -> u64 { 1 }\n")
         val fileB = addBlood("priv.blood", "namespace dup\npriv fn mixed() -> u64 { 2 }\n")
 
@@ -168,7 +174,7 @@ class BloodDuplicateDeclarationAnnotatorTest : BloodLightTestCase() {
         assertEquals(2, annotateFile(file).size)
     }
 
-    fun testPrivateNamesOfDifferentPackagesAreNotDuplicatesButPublicNamesAre() {
+    fun testEqualNamesOfDifferentPackagesAreNotDuplicates() {
         addBlood("one/package.blood", "Package { name: \"one\" }\n")
         addBlood("two/package.blood", "Package { name: \"two\" }\n")
         val one = addBlood(
@@ -181,8 +187,26 @@ class BloodDuplicateDeclarationAnnotatorTest : BloodLightTestCase() {
         )
 
         for (file in listOf(one, two)) {
-            assertEquals(listOf(nameRangeOf(file, "shared")), annotateFile(file).map { TextRange(it.startOffset, it.endOffset) })
+            assertEmpty(annotateFile(file))
         }
+    }
+
+    /** Sources without a manifest next to generated packages that hold copies of them. */
+    fun testGeneratedPackageCopiesAndLooseProgramsAreNotDuplicates() {
+        val runtime = "namespace rt\npub fn call0() -> u64 { 1 }\n"
+        val source = addBlood("rt/call.blood", runtime)
+        for (copy in listOf("both", "bench")) {
+            addBlood("build/$copy/package.blood", "Package { name: \"app\" }\n")
+            addBlood("build/$copy/rt/call.blood", runtime)
+        }
+        val first = addBlood("programs/first/main.blood", "namespace app\npub fn main() -> u64 { rt.call0() }\n")
+        val second = addBlood("programs/second/main.blood", "namespace app\npub fn main() -> u64 { 2 }\n")
+
+        for (file in listOf(source, first, second)) assertEmpty(annotateFile(file))
+        val target = ReadAction.compute<PsiElement?, RuntimeException> {
+            references(first).single { it.text == "call0" }.reference.resolve()
+        }
+        assertEquals(source, target?.containingFile)
     }
 
     // ------------------------------------------------------------------
@@ -216,6 +240,7 @@ class BloodDuplicateDeclarationAnnotatorTest : BloodLightTestCase() {
     }
 
     fun testRepeatedAnnotationOnSameElementInOneSessionIsNotDuplicated() {
+        myFixture.addFileToProject("package.blood", "Package { name: \"app\" }\n")
         val fileA = addBlood("a.blood", "namespace dup\npub fn clash() -> u64 { 1 }\n")
         val fileB = addBlood("b.blood", "namespace dup\npub fn clash() -> u64 { 2 }\n")
         // Ensure the project snapshot contains both files before the direct calls.
@@ -266,6 +291,7 @@ class BloodDuplicateDeclarationAnnotatorTest : BloodLightTestCase() {
     }
 
     fun testDumbModeAnnotationsUseFallbackSnapshotWithoutSmartIndexCalls() {
+        myFixture.addFileToProject("package.blood", "Package { name: \"app\" }\n")
         val fileA = addBlood("a.blood", "namespace dup\npub fn clash() -> u64 { 1 }\n")
         val fileB = addBlood("b.blood", "namespace dup\npub fn clash() -> u64 { 2 }\n")
         val indexCalls = AtomicInteger(0)

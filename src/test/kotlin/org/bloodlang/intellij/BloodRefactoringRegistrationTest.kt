@@ -1,3 +1,6 @@
+// Copyright 2026 Stanislav Yurin, AI Security Engineering LLC d/b/a Skanavi Labs
+// SPDX-License-Identifier: Apache-2.0
+
 package org.bloodlang.intellij
 
 import com.intellij.ide.plugins.PluginManagerCore
@@ -28,9 +31,9 @@ class BloodRefactoringRegistrationTest : BloodLightTestCase() {
     private val actionManager: ActionManager get() = ActionManager.getInstance()
 
     fun testPluginDescriptorIsLoadedWithIncludedRefactoringFragment() {
-        val descriptor = PluginManagerCore.getPlugin(PluginId.getId("org.bloodlang.blood"))
+        val descriptor = PluginManagerCore.getPlugin(PluginId.getId("com.skanavi.bloodlines"))
         assertNotNull("Blood plugin descriptor must be loaded in the test runtime", descriptor)
-        assertEquals("org.bloodlang.blood", descriptor!!.pluginId.idString)
+        assertEquals("com.skanavi.bloodlines", descriptor!!.pluginId.idString)
 
         // Registered in blood-refactoring.xml, pulled in with xi:include.
         val delegate = SafeDeleteProcessorDelegate.EP_NAME.extensionList

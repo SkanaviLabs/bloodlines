@@ -72,6 +72,11 @@ pub fn label(n: u64) -> str {
     if open || ok > MAX_LINES { text } else { greeting }
 }
 
+/// The larger of two values.
+pub fn larger<T: Ord>(a: T, b: T) -> T {
+    if a > b { a } else { b }
+}
+
 test "formats labels" {
     assert label(3).len() > 0
 }

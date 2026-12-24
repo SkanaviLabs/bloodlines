@@ -1,77 +1,82 @@
 #!/usr/bin/env blood
 // Blood sample shown in the color settings preview.
-namespace shop.cart
+namespace <ns>shop</ns>.<ns>cart</ns>
 
 /// A line item; `qty` defaults to one.
 @<attr>derive</attr>(Eq)
-<ck>pub</ck> struct Line {
-    sku: str
-    qty: u64 = 1
+<ck>pub</ck> struct <ty>Line</ty> {
+    <fi>sku</fi>: <bt>str</bt>
+    <fi>qty</fi>: <bt>u64</bt> = 1
 }
 
 @<attr>derive</attr>(Copy, Eq)
-<ck>pub</ck> enum Status {
-    Open
-    Paid { at: u64 }
+<ck>pub</ck> enum <ty>Status</ty> {
+    <ev>Open</ev>
+    <ev>Paid</ev> { <fi>at</fi>: <bt>u64</bt> }
 }
 
-const MAX_LINES: u64 = 100
-const PREFIX: str = r#"raw "quotes" stay verbatim"#
+const <co>MAX_LINES</co>: <bt>u64</bt> = 100
+const <co>PREFIX</co>: <bt>str</bt> = r#"raw "quotes" stay verbatim"#
 
-<ck>pub</ck> struct TooBig { n: u64 }
+<ck>pub</ck> struct <ty>TooBig</ty> { <fi>n</fi>: <bt>u64</bt> }
 
-<ck>pub</ck> <ck>trait</ck> Priced {
-    fn price(x: Self) -> u64;
+<ck>pub</ck> <ck>trait</ck> <ty>Priced</ty> {
+    fn <fd>price</fd>(<pa>x</pa>: Self) -> <bt>u64</bt>;
 }
 
-<ck>pub</ck> <ck>service</ck> Greeter <ck>default</ck> Greeter.Plain {
-    fn greet(name: str) -> str;
+<ck>pub</ck> <ck>service</ck> <ty>Greeter</ty> <ck>default</ck> <ty>Greeter</ty>.<ty>Plain</ty> {
+    fn <fd>greet</fd>(<pa>name</pa>: <bt>str</bt>) -> <bt>str</bt>;
 }
 
-<ck>pub</ck> <ck>layer</ck> Greeter.Plain: Greeter {
-    fn greet(name: str) -> str { "hi $name" }
+<ck>pub</ck> <ck>layer</ck> <ty>Greeter</ty>.<ty>Plain</ty>: <ty>Greeter</ty> {
+    fn <fd>greet</fd>(<pa>name</pa>: <bt>str</bt>) -> <bt>str</bt> { "hi $<pa>name</pa>" }
 }
 
-<ck>pub</ck> <ck>bundle</ck> Quiet = { Greeter.Plain }
+<ck>pub</ck> <ck>bundle</ck> <ty>Quiet</ty> = { <ty>Greeter</ty>.<ty>Plain</ty> }
 
-<ck>type</ck> Percent = u64 <ck>where</ck> self <= 100
+<ck>type</ck> <ty>Percent</ty> = <bt>u64</bt> <ck>where</ck> self <= 100
 
 /// Companion function; called as `line.price()`.
-<ck>pub</ck> fn Line.price(l: Line) -> u64 requires l.qty > 0 {
-    l.qty * 3
+<ck>pub</ck> fn <ty>Line</ty>.<fd>price</fd>(<pa>l</pa>: <ty>Line</ty>) -> <bt>u64</bt> requires <pa>l</pa>.<fi>qty</fi> > 0 {
+    <pa>l</pa>.<fi>qty</fi> * 3
 }
 
-fn checked(n: u64) -> u64 <ck>fails</ck> { TooBig } {
-    if n > MAX_LINES { <ck>fail</ck> TooBig { n } } else { n }
+fn <fd>checked</fd>(<pa>n</pa>: <bt>u64</bt>) -> <bt>u64</bt> <ck>fails</ck> { <ty>TooBig</ty> } {
+    if <pa>n</pa> > <co>MAX_LINES</co> { <ck>fail</ck> <ty>TooBig</ty> { <pa>n</pa> } } else { <pa>n</pa> }
 }
 
-<ck>pub</ck> fn label(n: u64) -> str {
-    let status = if n > 0 { Status.Paid(n) } else { Status.Open }
-    let open = status <ck>is</ck> .Open
+<ck>pub</ck> fn <fd>label</fd>(<pa>n</pa>: <bt>u64</bt>) -> <bt>str</bt> {
+    let status = if <pa>n</pa> > 0 { <ty>Status</ty>.<ev>Paid</ev>(<pa>n</pa>) } else { <ty>Status</ty>.<ev>Open</ev> }
+    let open = status <ck>is</ck> .<ev>Open</ev>
     let text = match status {
-        .Paid { at } => "paid at ${at + 1}",
-        .Open => r#"open"#,
+        .<ev>Paid</ev> { at } => "paid at ${at + 1}",
+        .<ev>Open</ev> => r#"open"#,
     }
-    let count: u64 = 0
-    for i <ck>in</ck> 0..n {
+    let count: <bt>u64</bt> = 0
+    for i <ck>in</ck> 0..<pa>n</pa> {
         count += i
     }
     let bytes = b"AB\x00\x01"
     let cstr = c"hello"
-    let ch: u8 = '\n'
+    let ch: <bt>u8</bt> = '\n'
     let who = "world"
     let greeting = "hi $who, ${count} items $$5"
     let r#type = 0x1Fu8
-    let ratio: f64 = 1.5e3
+    let ratio: <bt>f64</bt> = 1.5e3
     let note = """
         block text with $who
     """
-    assert bytes.len() == 4 && cstr.len() == 5 && ch == '\n'
-    assert r#type == 31u8 && ratio > 0.0 && note.len() > 0
-    let ok = <ck>try</ck> { checked(n)? } catch { TooBig { n: big } => big }
-    if open || ok > MAX_LINES { text } else { greeting }
+    <ck>assert</ck> bytes.<fc>len</fc>() == 4 && cstr.<fc>len</fc>() == 5 && ch == '\n'
+    <ck>assert</ck> r#type == 31u8 && ratio > 0.0 && note.<fc>len</fc>() > 0
+    let ok = <ck>try</ck> { <fc>checked</fc>(<pa>n</pa>)? } <ck>catch</ck> { <ty>TooBig</ty> { <fi>n</fi>: big } => big }
+    if open || ok > <co>MAX_LINES</co> { text } else { greeting }
+}
+
+/// The larger of two values.
+<ck>pub</ck> fn <fd>larger</fd><<tp>T</tp>: <ty>Ord</ty>>(<pa>a</pa>: <tp>T</tp>, <pa>b</pa>: <tp>T</tp>) -> <tp>T</tp> {
+    if <pa>a</pa> > <pa>b</pa> { <pa>a</pa> } else { <pa>b</pa> }
 }
 
 test "formats labels" {
-    <ck>assert</ck> label(3).len() > 0
+    <ck>assert</ck> <fc>label</fc>(3).<fc>len</fc>() > 0
 }

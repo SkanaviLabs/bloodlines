@@ -38,6 +38,15 @@ class BloodDocumentationTest : BloodLightTestCase() {
         assertFalse(html, "///" in html)
     }
 
+    /** Names in a signature have the colours they have in the editor. */
+    fun testSignatureColoursNamesByRole() {
+        code("struct Line { qty: u64 }\nfn add(a: Line, b: Line) -> Line { a }")
+        val html = doc("|add(a")
+        fun styleOf(name: String): String =
+            Regex("<span style=\"([^\"]*)\">$name</span>").find(html)?.groupValues?.get(1) ?: error("$name is plain in $html")
+        assertEquals("Function, type and parameter should differ", 3, setOf(styleOf("add"), styleOf("Line"), styleOf("a")).size)
+    }
+
     fun testLongSignatureHasOneParameterPerLine() {
         code(
             """

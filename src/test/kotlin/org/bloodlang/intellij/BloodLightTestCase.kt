@@ -105,12 +105,12 @@ abstract class BloodLightTestCase : BasePlatformTestCase() {
     }
 
     companion object {
-        /** Loads the colour-settings demo text and removes its `<ck>` / `<attr>` tags. */
+        /** Loads the colour-settings demo text and removes its highlighting tags (`<ck>`, `<attr>`, ...). */
         fun plainDemoText(): String {
             val stream = BloodLightTestCase::class.java.getResourceAsStream("/org/bloodlang/intellij/blood-demo.txt")
                 ?: error("blood-demo.txt resource is missing")
             val tagged = stream.use { it.readBytes().toString(Charsets.UTF_8) }
-            return tagged.replace(Regex("</?(ck|attr)>"), "")
+            return tagged.replace(Regex("</?[a-z]{2,4}>"), "")
         }
 
         fun taggedDemoText(): String {

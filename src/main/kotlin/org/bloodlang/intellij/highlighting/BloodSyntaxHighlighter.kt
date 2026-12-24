@@ -16,7 +16,12 @@ import com.intellij.psi.tree.IElementType
 import org.bloodlang.intellij.BloodLexer
 import org.bloodlang.intellij.BloodTypes as T
 
-/** Text attribute keys used by Blood highlighting, each falling back to a Language Defaults key. */
+/**
+ * Text attribute keys used by Blood highlighting, each falling back to a Language Defaults key.
+ *
+ * Bundled colour schemes show type, parameter and namespace names like plain text, so
+ * `resources/colorSchemes` gives those keys colours of their own.
+ */
 object BloodTextAttributes {
     @JvmField val KEYWORD: TextAttributesKey =
         TextAttributesKey.createTextAttributesKey("BLOOD_KEYWORD", DefaultLanguageHighlighterColors.KEYWORD)
@@ -50,6 +55,28 @@ object BloodTextAttributes {
         TextAttributesKey.createTextAttributesKey("BLOOD_BRACES", DefaultLanguageHighlighterColors.BRACES)
     @JvmField val BRACKETS: TextAttributesKey =
         TextAttributesKey.createTextAttributesKey("BLOOD_BRACKETS", DefaultLanguageHighlighterColors.BRACKETS)
+
+    // Names, coloured by role; see BloodNameRoles.
+    @JvmField val FUNCTION_DECLARATION: TextAttributesKey =
+        TextAttributesKey.createTextAttributesKey("BLOOD_FUNCTION_DECLARATION", DefaultLanguageHighlighterColors.FUNCTION_DECLARATION)
+    @JvmField val FUNCTION_CALL: TextAttributesKey =
+        TextAttributesKey.createTextAttributesKey("BLOOD_FUNCTION_CALL", FUNCTION_DECLARATION)
+    @JvmField val TYPE: TextAttributesKey =
+        TextAttributesKey.createTextAttributesKey("BLOOD_TYPE", DefaultLanguageHighlighterColors.CLASS_NAME)
+    @JvmField val BUILTIN_TYPE: TextAttributesKey =
+        TextAttributesKey.createTextAttributesKey("BLOOD_BUILTIN_TYPE", DefaultLanguageHighlighterColors.KEYWORD)
+    @JvmField val TYPE_PARAMETER: TextAttributesKey =
+        TextAttributesKey.createTextAttributesKey("BLOOD_TYPE_PARAMETER", TYPE)
+    @JvmField val CONSTANT: TextAttributesKey =
+        TextAttributesKey.createTextAttributesKey("BLOOD_CONSTANT", DefaultLanguageHighlighterColors.CONSTANT)
+    @JvmField val ENUM_VARIANT: TextAttributesKey =
+        TextAttributesKey.createTextAttributesKey("BLOOD_ENUM_VARIANT", DefaultLanguageHighlighterColors.CONSTANT)
+    @JvmField val FIELD: TextAttributesKey =
+        TextAttributesKey.createTextAttributesKey("BLOOD_FIELD", DefaultLanguageHighlighterColors.INSTANCE_FIELD)
+    @JvmField val PARAMETER: TextAttributesKey =
+        TextAttributesKey.createTextAttributesKey("BLOOD_PARAMETER", DefaultLanguageHighlighterColors.PARAMETER)
+    @JvmField val NAMESPACE: TextAttributesKey =
+        TextAttributesKey.createTextAttributesKey("BLOOD_NAMESPACE", DefaultLanguageHighlighterColors.IDENTIFIER)
 }
 
 /**
@@ -63,6 +90,7 @@ object BloodTextAttributes {
  * like code). Contextual keywords (`pub`, `is`, `in`, `needs`, `trait`, ...)
  * are lexed as identifiers and highlighted by [BloodAnnotator] only where the
  * parser recognised them as keywords, including inside interpolation holes.
+ * Other names are coloured there too, by the role [BloodNameRoles] finds.
  */
 class BloodSyntaxHighlighter : SyntaxHighlighterBase() {
 

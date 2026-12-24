@@ -200,7 +200,7 @@ class BloodHighlightingTest : BloodLightTestCase() {
     }
 
     fun testColorSettingsDemoTextParsesCleanly() {
-        val plain = BloodColorSettingsPage().demoText.replace(Regex("</?(ck|attr)>"), "")
+        val plain = BloodColorSettingsPage().demoText.replace(Regex("</?[a-z]{2,4}>"), "")
         val file = configureNamed("demo.blood", plain)
         assertNoErrors(file)
         val names = namedElements(file).mapNotNull { it.name }.toSet()
@@ -282,7 +282,7 @@ class BloodHighlightingTest : BloodLightTestCase() {
         val isLabel = file.text.indexOf("is: ok")
         assertTrue(
             "Field label `is` must not be highlighted as a contextual keyword",
-            infos.none { it.startOffset == isLabel && it.endOffset == isLabel + 2 },
+            infos.none { it.startOffset == isLabel && it.forcedTextAttributesKey == BloodTextAttributes.CONTEXTUAL_KEYWORD },
         )
     }
 }

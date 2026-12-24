@@ -1,16 +1,17 @@
 # Verification
 
-Date: 2026-12-24, on uncommitted changes based on `3e20e46`.
+Date: 2026-12-24, for 1.0.3, on uncommitted changes based on `ef64cdd`.
 
 All commands ran with `-PlocalIdePath="$HOME/Applications/IntelliJ IDEA.app"` and succeeded.
 
 ## Tests
 
-`./gradlew test --rerun`: **713 tests**, 0 failures, 0 errors, 0 skipped.
+`./gradlew test`, run as three parallel parts in copies of the project: **721 tests**, 0 failures, 0 errors.
 
 ## Official Blood sources
 
-`BloodCorpusTest` against `anomalyco/blood` v0.0.21: 5,959 files parsed, 0 with syntax errors.
+`BloodCorpusTest` against `anomalyco/blood` v0.0.21: 5,959 files parsed, 0 with syntax errors. This was measured for 1.0.2; the parser is
+unchanged since.
 
 ## Plugin Verifier
 
@@ -19,7 +20,8 @@ IU-263.9005.84 (IntelliJ IDEA 2026.3.2). Only the locally installed IDE was veri
 
 ## Not verified
 
-- In a sandbox IDE, only the features shown in `marketplace/screenshots/` were exercised.
+- In a sandbox IDE, only the features shown in `marketplace/screenshots/` were exercised, plus the editor colors in
+  the Islands Light theme.
 - `signPlugin` and `publishPlugin` were not run: there is no certificate or token.
-- The corpus check below was not rerun.
+- The corpus check above was not rerun.
 - The GitHub Actions workflow has not run.

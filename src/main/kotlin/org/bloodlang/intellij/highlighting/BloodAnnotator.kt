@@ -19,6 +19,9 @@ import org.bloodlang.intellij.BloodTypes as T
  * they actually act as keywords. The same identifiers used as variables,
  * fields, parameters or member names stay plain identifiers.
  *
+ * Names of functions, types, constants, fields, parameters and namespaces get
+ * the colour of their role from [BloodNameRoles]; local variables stay plain.
+ *
  * Attribute names (`derive` in `@derive(Eq)`) are highlighted with the
  * attribute key, and escapes the compiler refuses are reported as errors.
  *
@@ -34,6 +37,12 @@ class BloodAnnotator : Annotator {
                 holder.newSilentAnnotation(HighlightSeverity.INFORMATION)
                     .range(element.textRange)
                     .textAttributes(BloodTextAttributes.CONTEXTUAL_KEYWORD)
+                    .create()
+            }
+            T.IDENTIFIER -> BloodNameRoles.keyOf(element)?.let { key ->
+                holder.newSilentAnnotation(HighlightSeverity.INFORMATION)
+                    .range(element.textRange)
+                    .textAttributes(key)
                     .create()
             }
             T.ATTRIBUTE -> annotateAttribute(element, holder)

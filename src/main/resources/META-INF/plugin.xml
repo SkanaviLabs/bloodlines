@@ -14,8 +14,9 @@ refactorings for <code>.blood</code> files, including <code>package.blood</code>
 
 <h2>Read</h2>
 <ul>
-<li><b>Syntax highlighting</b> that knows contextual keywords, attributes, every string flavour and the code
-inside <code>$name</code> and <code>${expr}</code> interpolation, with its own color scheme page.</li>
+<li><b>Syntax highlighting</b> that colors names by role (functions, types, constants, fields, parameters and
+namespaces) and knows contextual keywords, attributes, every string flavour and the code inside <code>$name</code> and
+<code>${expr}</code> interpolation, with its own color scheme page.</li>
 <li><b>Hover documentation</b> with signatures, inferred types and Markdown from <code>///</code> comments.</li>
 <li><b>Structure view, breadcrumbs, folding</b> and declaration icons.</li>
 </ul>
@@ -52,6 +53,12 @@ interpolated references.</li>
     ]]></description>
 
     <change-notes><![CDATA[
+<p><b>1.0.3</b></p>
+<ul>
+<li>Names are colored by role: functions, types, built-in types, type parameters, constants, enum variants, fields,
+parameters and namespaces. Each has its own entry in Settings | Editor | Color Scheme | Blood, with defaults for light
+and dark schemes.</li>
+</ul>
 <p><b>1.0.2: first Marketplace release</b></p>
 <ul>
 <li>Syntax highlighting, syntax diagnostics and a parser for the Blood 0.0.21 grammar.</li>
@@ -83,6 +90,10 @@ interpolated references.</li>
         <colorSettings
             implementation="org.bloodlang.intellij.highlighting.BloodColorSettingsPage"
             displayName="Blood"/>
+
+        <!-- Schemes derived from these two, such as Light and Dark, inherit the colours. -->
+        <additionalTextAttributes scheme="Default" file="colorSchemes/BloodDefault.xml"/>
+        <additionalTextAttributes scheme="Darcula" file="colorSchemes/BloodDarcula.xml"/>
 
         <annotator
             language="Blood"

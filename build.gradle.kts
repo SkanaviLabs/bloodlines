@@ -8,7 +8,7 @@ plugins {
 }
 
 group = "com.skanavi.bloodlines"
-version = "1.0.2"
+version = "1.0.3"
 
 /**
  * Optional path to an installed IntelliJ IDEA (2026.3+). Accepts either the

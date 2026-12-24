@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.0.3]
+
+### Added
+
+- Names are coloured by role: function declarations and calls, types, built-in types, type parameters, constants,
+  enum variants, fields, parameters and namespaces. Each has its own entry in Settings | Editor | Color Scheme |
+  Blood, with defaults for light and dark schemes. Before, all of them looked like plain text. Signatures in
+  hover documentation use the same colours.
+
 ## [1.0.2]
 
 ### Added

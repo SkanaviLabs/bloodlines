@@ -27,7 +27,7 @@
    ```
 
 2. Sign in at <https://plugins.jetbrains.com>, choose **Add new plugin**, and upload
-   `build/distributions/bloodlines-1.0.2.zip`. Pick the license (Apache 2.0), the tag **Languages** and the
+   `build/distributions/bloodlines-1.0.3.zip`. Pick the license (Apache 2.0), the tag **Languages** and the
    source URL.
 3. On the plugin page, add the screenshots from `marketplace/screenshots/`.
 4. Submit for review.

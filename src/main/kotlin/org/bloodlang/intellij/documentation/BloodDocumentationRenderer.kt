@@ -17,6 +17,7 @@ import org.bloodlang.intellij.BloodLanguage
 import org.bloodlang.intellij.BloodLexer
 import org.bloodlang.intellij.BloodTypes as T
 import org.bloodlang.intellij.editor.BloodDeclarationPresentation
+import org.bloodlang.intellij.highlighting.BloodNameRoles
 import org.bloodlang.intellij.highlighting.BloodSyntaxHighlighter
 import org.bloodlang.intellij.highlighting.BloodTextAttributes
 import org.bloodlang.intellij.psi.BloodFile
@@ -251,7 +252,7 @@ internal object BloodDocumentationRenderer {
                 val key = if (root.parent?.node?.elementType === T.CONTEXTUAL_KEYWORD) {
                     BloodTextAttributes.CONTEXTUAL_KEYWORD
                 } else {
-                    highlighter.getTokenHighlights(type).firstOrNull()
+                    BloodNameRoles.keyOf(root) ?: highlighter.getTokenHighlights(type).firstOrNull()
                 }
                 append(root.text, key)
                 return

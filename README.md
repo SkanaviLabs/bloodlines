@@ -16,6 +16,8 @@ refactoring are implemented natively on the IntelliJ Platform.
   (`...`), tuple numeric member indexes (`pair.0`), raw identifiers (`r#type`), operators and brackets.
   String interpolation holes (`$name`, `${expr}`) are highlighted as code — including contextual keywords
   and attribute names inside holes — while string delimiters and literal pieces keep the string colour.
+  Names are coloured by role: function declarations and calls, types, built-in types, type parameters,
+  constants, enum variants, fields, parameters and namespaces. Local variables stay plain.
   A **Settings | Editor | Color Scheme | Blood** page previews all colours (see
   `examples/color-preview.blood`).
 - **Parsing and syntax diagnostics**:
@@ -110,7 +112,7 @@ Screenshots are in [`marketplace/screenshots/`](marketplace/screenshots); releas
    ./gradlew buildPlugin
    ```
 
-   The distributable is written to `build/distributions/bloodlines-1.0.2.zip`.
+   The distributable is written to `build/distributions/bloodlines-1.0.3.zip`.
 
 2. In IntelliJ IDEA, open **Settings | Plugins**, click the gear icon, choose
    **Install Plugin from Disk…**, select the ZIP, and restart the IDE when prompted.
@@ -160,8 +162,8 @@ it, `verifyPlugin` uses `recommended()`, which may query/download other IDE buil
 
 ### Distribution contents
 
-`buildPlugin` produces `build/distributions/bloodlines-1.0.2.zip`, containing
-`bloodlines/lib/bloodlines-1.0.2.jar`. The jar bundles classes, `META-INF/plugin.xml`, `META-INF/LICENSE`,
+`buildPlugin` produces `build/distributions/bloodlines-1.0.3.zip`, containing
+`bloodlines/lib/bloodlines-1.0.3.jar`. The jar bundles classes, `META-INF/plugin.xml`, `META-INF/LICENSE`,
 `META-INF/NOTICE`, the Blood icon and the colour-settings preview text. It does **not** bundle `kotlin-stdlib` (or coroutines): the IntelliJ
 Platform provides them at runtime and the IntelliJ Platform Gradle Plugin excludes them from plugin
 distributions by default. `kotlin.stdlib.default.dependency=false` disables the Kotlin plugin's implicit
@@ -178,7 +180,7 @@ compilation and tests see it.
 | Semantic model | `semantics/BloodTypes.kt`, `semantics/BloodExpressionInference.kt`, `semantics/BloodMemberResolver.kt`, `semantics/BloodSemanticIndex.kt`, `semantics/BloodTypeSyntax.kt`, `semantics/BloodLookup.kt`, `semantics/BloodPatterns.kt`, `semantics/BloodInferenceMemo.kt`, `semantics/BloodSemantics.kt` — type inference over expression, pattern and binding nodes; generic substitution; impl/trait/service/layer/companion member lookup; leading-dot expected-type resolution and field-label targets |
 | Name resolution | `resolve/BloodFileModel.kt` (per-file lexical scopes, top-level declarations and members, cached per file and rebuilt only when that file changes), `resolve/BloodResolver.kt` (resolution chain), `resolve/BloodFieldReference.kt` (field labels, shorthand fields and pattern shorthand), `resolve/BloodProjectIndex.kt` (incremental project-wide top-level snapshot), `resolve/BloodReference.kt` |
 | Project index and diagnostics | `index/BloodDeclarationSelection.kt` (deterministic duplicate selection and duplicate groups), `index/BloodWorkspaceFiles.kt` (workspace inventory and filtering), `index/BloodPackages.kt` (package membership), `highlighting/BloodDuplicateDeclarationAnnotator.kt` (duplicate declaration error annotations) |
-| Highlighting | `highlighting/BloodSyntaxHighlighter.kt` (lexer-driven, interpolation code vs. string pieces), `highlighting/BloodAnnotator.kt` (contextual keywords and attribute names, including inside holes), `highlighting/BloodColorSettingsPage.kt` + `resources/org/bloodlang/intellij/blood-demo.txt` |
+| Highlighting | `highlighting/BloodSyntaxHighlighter.kt` (lexer-driven, interpolation code vs. string pieces), `highlighting/BloodAnnotator.kt` (contextual keywords, attribute names and names by role, including inside holes), `highlighting/BloodNameRoles.kt` (the role of a name), `resources/colorSchemes/` (default colours for light and dark schemes), `highlighting/BloodColorSettingsPage.kt` + `resources/org/bloodlang/intellij/blood-demo.txt` |
 | Find Usages / Rename | `findusages/BloodFindUsagesProvider.kt`, `refactoring/BloodRenamePsiElementProcessor.kt`, `refactoring/BloodNamesValidator.kt`, `refactoring/BloodRefactoringSupportProvider.kt` |
 | Refactorings | `refactoring/delete/` (Safe Delete processor, delegate, handlers and action), `refactoring/extract/` (Extract Variable, Extract Function, handlers, actions and selection analysis), `refactoring/extract/BloodRefactorPsi.kt` |
 | Editor | `editor/` (completion, brace matcher, quotes, Enter and indentation, folding, structure view, breadcrumbs, Go to Class/Symbol), `BloodCommenter.kt` (line comments only) |

@@ -16,9 +16,8 @@ import javax.swing.Icon
  * Settings | Editor | Color Scheme | Blood page.
  *
  * The preview text (see `resources/org/bloodlang/intellij/blood-demo.txt`)
- * uses `<ck>` and `<attr>` highlighting tags so contextual keywords and
- * attribute names show their colours in the preview even before the annotator
- * runs. In real files the same colours are produced by [BloodAnnotator].
+ * uses highlighting tags (`<ck>`, `<attr>` and one per role of a name) because
+ * no annotator runs in the preview. In real files the same colours are produced by [BloodAnnotator].
  */
 class BloodColorSettingsPage : ColorSettingsPage {
 
@@ -54,11 +53,31 @@ class BloodColorSettingsPage : ColorSettingsPage {
             AttributesDescriptor("Parentheses", BloodTextAttributes.PARENTHESES),
             AttributesDescriptor("Braces", BloodTextAttributes.BRACES),
             AttributesDescriptor("Brackets", BloodTextAttributes.BRACKETS),
+            AttributesDescriptor("Function declaration", BloodTextAttributes.FUNCTION_DECLARATION),
+            AttributesDescriptor("Function call", BloodTextAttributes.FUNCTION_CALL),
+            AttributesDescriptor("Type", BloodTextAttributes.TYPE),
+            AttributesDescriptor("Built-in type", BloodTextAttributes.BUILTIN_TYPE),
+            AttributesDescriptor("Type parameter", BloodTextAttributes.TYPE_PARAMETER),
+            AttributesDescriptor("Constant", BloodTextAttributes.CONSTANT),
+            AttributesDescriptor("Enum variant", BloodTextAttributes.ENUM_VARIANT),
+            AttributesDescriptor("Field", BloodTextAttributes.FIELD),
+            AttributesDescriptor("Parameter", BloodTextAttributes.PARAMETER),
+            AttributesDescriptor("Namespace", BloodTextAttributes.NAMESPACE),
         )
 
         private val TAGS: Map<String, TextAttributesKey> = mapOf(
             "ck" to BloodTextAttributes.CONTEXTUAL_KEYWORD,
             "attr" to BloodTextAttributes.ATTRIBUTE,
+            "fd" to BloodTextAttributes.FUNCTION_DECLARATION,
+            "fc" to BloodTextAttributes.FUNCTION_CALL,
+            "ty" to BloodTextAttributes.TYPE,
+            "bt" to BloodTextAttributes.BUILTIN_TYPE,
+            "tp" to BloodTextAttributes.TYPE_PARAMETER,
+            "co" to BloodTextAttributes.CONSTANT,
+            "ev" to BloodTextAttributes.ENUM_VARIANT,
+            "fi" to BloodTextAttributes.FIELD,
+            "pa" to BloodTextAttributes.PARAMETER,
+            "ns" to BloodTextAttributes.NAMESPACE,
         )
 
         private const val DEMO_RESOURCE = "/org/bloodlang/intellij/blood-demo.txt"

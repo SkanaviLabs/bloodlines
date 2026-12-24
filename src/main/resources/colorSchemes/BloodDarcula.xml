@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<list>
+    <option name="BLOOD_TYPE">
+        <value>
+            <option name="FOREGROUND" value="E5C07B"/>
+        </value>
+    </option>
+    <option name="BLOOD_TYPE_PARAMETER">
+        <value>
+            <option name="FOREGROUND" value="16BAAC"/>
+        </value>
+    </option>
+    <option name="BLOOD_PARAMETER">
+        <value>
+            <option name="FOREGROUND" value="A9B7D0"/>
+        </value>
+    </option>
+    <option name="BLOOD_NAMESPACE">
+        <value>
+            <option name="FOREGROUND" value="8C939F"/>
+        </value>
+    </option>
+</list>

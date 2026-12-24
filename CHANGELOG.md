@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.0.4]
+
+### Added
+
+- Support for Blood 0.0.22. All 5,994 files of the official repository parse without errors.
+- An error for a compound assignment to a call result or a slice, such as `f()[0] += 1`.
+- Completion of the prelude type `Malformed`.
+- A check of the plugin against an official Blood release (`scripts/check-blood-release.sh`), including a comparison
+  with the compiler, and a workflow that publishes approved releases.
+
+### Fixed
+
+- `..$fields` in a pattern or in a tested struct literal inside `quote` was reported as an error.
+
 ## [1.0.3]
 
 ### Added

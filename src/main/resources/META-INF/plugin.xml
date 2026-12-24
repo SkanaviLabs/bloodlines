@@ -8,6 +8,7 @@
     <vendor>AI Security Engineering LLC d/b/a Skanavi</vendor>
 
     <description><![CDATA[
+<p><b>Supports Blood @BLOOD_VERSION@.</b></p>
 <p><b>Blood language support for IntelliJ IDEA</b>: highlighting, navigation, type-aware completion and safe
 refactorings for <code>.blood</code> files, including <code>package.blood</code> and <code>workspace.blood</code>.</p>
 <p>Everything runs natively in the IDE. <b>No compiler, toolchain or language server to install.</b></p>
@@ -47,12 +48,20 @@ interpolated references.</li>
 <li><b>Safe Delete</b> that checks usages, call sites and implementations first.</li>
 </ul>
 
-<p>Parses the Blood 0.0.21 grammar. There is no code formatter, compiler integration or debugger.</p>
+<p>There is no code formatter, compiler integration or debugger.</p>
 <p><a href="https://blood-lang.org/">About the Blood language</a> · Open source under the
 <a href="https://www.apache.org/licenses/LICENSE-2.0">Apache License 2.0</a> <br/>Copyright 2026 Stanislav Yurin, AI Security Engineering LLC d/b/a Skanavi</p>
     ]]></description>
 
     <change-notes><![CDATA[
+<p><b>1.0.4</b></p>
+<ul>
+<li>Checked against Blood 0.0.22: all of its source files parse without errors.</li>
+<li>A compound assignment to a call result or a slice, such as <code>f()[0] += 1</code>, is reported.</li>
+<li>Fixed: <code>..$fields</code> in a pattern or in a tested struct literal inside <code>quote</code> was reported as
+an error.</li>
+<li>Completion offers the prelude type <code>Malformed</code>.</li>
+</ul>
 <p><b>1.0.3</b></p>
 <ul>
 <li>Names are colored by role: functions, types, built-in types, type parameters, constants, enum variants, fields,

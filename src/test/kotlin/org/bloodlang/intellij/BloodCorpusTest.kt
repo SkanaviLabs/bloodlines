@@ -14,7 +14,7 @@ import java.io.File
  * official Blood repository) and requires that none reports a syntax error.
  * It does nothing when the variable is unset.
  *
- * All 5,959 files of Blood 0.0.21 pass, its negative fixtures included: those
+ * All files of the supported Blood release pass, its negative fixtures included: those
  * are refused by the checker, not by the compiler's parser. A file that parser
  * refuses must be listed in [REFUSED_BY_COMPILER], with the compiler's message.
  *

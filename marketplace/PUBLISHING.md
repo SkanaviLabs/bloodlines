@@ -10,29 +10,30 @@
 | Sample project shown in the screenshots | `marketplace/demo/` |
 | Signing and upload tasks | `build.gradle.kts`, reading the environment variables below |
 
-## Decide before the first upload
+## The listing
 
-- **Plugin ID** is `com.skanavi.bloodlines`. It can never change after the first upload.
-- **Source code link.** The listing says the plugin is open source, so Marketplace asks for the repository URL:
-  <https://github.com/SkanaviLabs/bloodlines>.
-- **Vendor profile.** `AI Security Engineering LLC d/b/a Skanavi` needs a Marketplace vendor profile with a website and a
-  contact email.
+- The plugin is number 37719: <https://plugins.jetbrains.com/plugin/37719-bloodlines>.
+- **Plugin ID** is `com.skanavi.bloodlines`. It can never change.
+- **Source code link:** <https://github.com/SkanaviLabs/bloodlines>.
+- The description comes from `plugin.xml` with each upload; screenshots are changed by hand on the plugin page.
 
-## First upload (by hand)
+## Releases
 
-1. Build and check:
+Merge a pull request that raises `version` in `build.gradle.kts`, with `<change-notes>` and a `CHANGELOG.md` section
+for it. `.github/workflows/release.yml` checks it and waits; approve the `marketplace` deployment in the run on GitHub
+to sign and upload it. [docs/blood-releases.md](../docs/blood-releases.md) describes updates for new Blood releases.
 
-   ```bash
-   ./gradlew test buildPlugin verifyPluginProjectConfiguration verifyPluginStructure verifyPlugin
-   ```
+The workflow reads these secrets of the `marketplace` environment
+(**Settings | Environments | marketplace** in the repository):
 
-2. Sign in at <https://plugins.jetbrains.com>, choose **Add new plugin**, and upload
-   `build/distributions/bloodlines-1.0.3.zip`. Pick the license (Apache 2.0), the tag **Languages** and the
-   source URL.
-3. On the plugin page, add the screenshots from `marketplace/screenshots/`.
-4. Submit for review.
+| Secret | Value |
+| --- | --- |
+| `CERTIFICATE_CHAIN` | Contents of `chain.crt` |
+| `PRIVATE_KEY` | Contents of `private.pem` |
+| `PRIVATE_KEY_PASSWORD` | The password of that key |
+| `PUBLISH_TOKEN` | A token from **My Tokens** in the Marketplace profile |
 
-## Signing and later releases
+## Signing and uploading by hand
 
 Create a signing key and certificate as described in
 <https://plugins.jetbrains.com/docs/intellij/plugin-signing.html>, and a token under your Marketplace profile

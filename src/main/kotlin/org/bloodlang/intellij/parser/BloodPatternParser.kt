@@ -174,13 +174,17 @@ internal abstract class BloodPatternParser(b: PsiBuilder) : BloodLookahead(b) {
         }
     }
 
-    /** `{ name: pattern, short, .. }`. */
+    /** `{ name: pattern, short, .. }`; in a quote also a `..$fields` splice. */
     private fun parsePatternFields(matching: Boolean) {
         val close = closerOf(pos)
         advance() // {
         while (!eat(T.RBRACE)) {
             if (at(T.DOTDOT)) {
                 advance()
+                if (atSpliceStart()) {
+                    advance() // $
+                    parseSpliceOperand()
+                }
                 eat(T.COMMA)
                 if (!at(T.RBRACE)) error("`..` ends a pattern's fields")
                 continue

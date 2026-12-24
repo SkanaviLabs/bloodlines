@@ -112,7 +112,7 @@ Screenshots are in [`marketplace/screenshots/`](marketplace/screenshots); releas
    ./gradlew buildPlugin
    ```
 
-   The distributable is written to `build/distributions/bloodlines-1.0.3.zip`.
+   The distributable is written to `build/distributions/bloodlines-<version>.zip`.
 
 2. In IntelliJ IDEA, open **Settings | Plugins**, click the gear icon, choose
    **Install Plugin from Disk…**, select the ZIP, and restart the IDE when prompted.
@@ -131,13 +131,15 @@ is 2.4.10.
 ./gradlew verifyPlugin                          # run JetBrains Plugin Verifier
 ```
 
-To check the parser against real Blood code, point `BLOOD_CORPUS` at a checkout of the
-[Blood repository](https://github.com/anomalyco/blood). The test requires that no file in it reports a
-syntax error (last checked with v0.0.21):
+To check the plugin against an official [Blood](https://github.com/anomalyco/blood) release, run:
 
 ```bash
-BLOOD_CORPUS=/path/to/blood ./gradlew test --tests '*BloodCorpusTest'
+scripts/check-blood-release.sh          # the newest release, or name one: 0.0.22
 ```
+
+It parses every file of the release, compares the plugin with the compiler on the sources in Blood's own
+parser tests, and compares keywords and prelude names. `bloodVersion` in `gradle.properties` is the release
+the plugin supports; [docs/blood-releases.md](docs/blood-releases.md) describes how it is raised.
 
 All Gradle tasks use the same platform selection described below.
 
@@ -162,8 +164,8 @@ it, `verifyPlugin` uses `recommended()`, which may query/download other IDE buil
 
 ### Distribution contents
 
-`buildPlugin` produces `build/distributions/bloodlines-1.0.3.zip`, containing
-`bloodlines/lib/bloodlines-1.0.3.jar`. The jar bundles classes, `META-INF/plugin.xml`, `META-INF/LICENSE`,
+`buildPlugin` produces `build/distributions/bloodlines-<version>.zip`, containing
+`bloodlines/lib/bloodlines-<version>.jar`. The jar bundles classes, `META-INF/plugin.xml`, `META-INF/LICENSE`,
 `META-INF/NOTICE`, the Blood icon and the colour-settings preview text. It does **not** bundle `kotlin-stdlib` (or coroutines): the IntelliJ
 Platform provides them at runtime and the IntelliJ Platform Gradle Plugin excludes them from plugin
 distributions by default. `kotlin.stdlib.default.dependency=false` disables the Kotlin plugin's implicit

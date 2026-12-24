@@ -1,0 +1,138 @@
+name: Release
+
+# Publishes the version in build.gradle.kts once it reaches main without a tag of its own. The upload waits
+# for approval: the `marketplace` environment has a required reviewer and holds the secrets.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      release: ${{ steps.version.outputs.release }}
+      blood: ${{ steps.version.outputs.blood }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - id: version
+        name: Look for an unpublished version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' build.gradle.kts)
+          blood=$(sed -n 's/^bloodVersion=//p' gradle.properties)
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::No version in build.gradle.kts"; exit 1; }
+          [[ -n $blood ]] || { echo "::error::No bloodVersion in gradle.properties"; exit 1; }
+          tag=$(git ls-remote --tags "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "refs/tags/v$version")
+          if [[ -n $tag ]]; then release=false; else release=true; fi
+          echo "version=$version, Blood $blood, release=$release"
+          { echo "version=$version"; echo "blood=$blood"; echo "release=$release"; } >> "$GITHUB_OUTPUT"
+
+  check:
+    needs: version
+    if: needs.version.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 25
+
+      - uses: gradle/actions/setup-gradle@v5
+
+      - name: Require change notes for this version
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          grep -qF "<b>$VERSION" src/main/resources/META-INF/plugin.xml
+          grep -qF "## [$VERSION]" CHANGELOG.md
+
+      - name: Test
+        run: ./gradlew test --console=plain
+
+      - name: Check against the supported Blood release
+        env:
+          BLOOD: ${{ needs.version.outputs.blood }}
+        run: scripts/check-blood-release.sh "$BLOOD"
+
+      - name: Build and verify plugin
+        run: ./gradlew buildPlugin verifyPluginProjectConfiguration verifyPluginStructure verifyPlugin --console=plain
+
+      - name: Require the Blood version in the built description
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          BLOOD: ${{ needs.version.outputs.blood }}
+        run: |
+          unzip -q "build/distributions/bloodlines-$VERSION.zip" -d "$RUNNER_TEMP/plugin"
+          unzip -p "$RUNNER_TEMP/plugin/bloodlines/lib/bloodlines-$VERSION.jar" META-INF/plugin.xml \
+            | grep -F "Supports Blood $BLOOD."
+
+      - name: Upload reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-reports
+          path: |
+            build/reports/tests
+            build/reports/pluginVerifier
+            build/blood-release/*/*.txt
+
+  publish:
+    needs: [version, check]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: marketplace
+      url: https://plugins.jetbrains.com/plugin/37719-bloodlines
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 25
+
+      - uses: gradle/actions/setup-gradle@v5
+        with:
+          cache-disabled: true
+
+      - name: Sign and upload to JetBrains Marketplace
+        env:
+          CERTIFICATE_CHAIN: ${{ secrets.CERTIFICATE_CHAIN }}
+          PRIVATE_KEY: ${{ secrets.PRIVATE_KEY }}
+          PRIVATE_KEY_PASSWORD: ${{ secrets.PRIVATE_KEY_PASSWORD }}
+          PUBLISH_TOKEN: ${{ secrets.PUBLISH_TOKEN }}
+        run: |
+          for name in CERTIFICATE_CHAIN PRIVATE_KEY PRIVATE_KEY_PASSWORD PUBLISH_TOKEN; do
+            [[ -n ${!name} ]] || { echo "::error::Secret $name is missing in the marketplace environment"; exit 1; }
+          done
+          ./gradlew publishPlugin --console=plain
+
+      - name: Tag the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+          BLOOD: ${{ needs.version.outputs.blood }}
+        run: |
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "bloodlines $VERSION" --notes "Supports Blood $BLOOD. See CHANGELOG.md." \
+            build/distributions/*-signed.zip

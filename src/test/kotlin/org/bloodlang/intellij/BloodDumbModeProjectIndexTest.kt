@@ -8,6 +8,7 @@ import com.intellij.openapi.project.DumbService
 import com.intellij.openapi.project.IndexNotReadyException
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.DumbModeTestUtils
 import org.bloodlang.intellij.index.BloodIndexFileProvider
 import org.bloodlang.intellij.index.BloodWorkspaceFileProvider
@@ -79,22 +80,38 @@ class BloodDumbModeProjectIndexTest : BloodLightTestCase() {
         assertEquals(setOf("a.blood", "b.blood"), snap.declarations.map { it.file.name }.toSet())
     }
 
-    fun testSmartModeStillUsesIndexFastPathAndDoesNotCallFallback() {
+    fun testSmartModeUsesTheIndexOnce() {
         val fileA = addBlood("a.blood", "namespace shop\npub fn add() -> u64 { 1 }\n")
         val fileB = addBlood("b.blood", "namespace shop\nfn run() -> u64 { add() }\n")
-        val provider = Provider { listOf(fileA.virtualFile, fileB.virtualFile) }
         val indexCalls = AtomicInteger(0)
-        index.setWorkspaceFileProviderForTests(provider)
         index.setIndexFileProviderForTests(BloodIndexFileProvider {
             indexCalls.incrementAndGet()
             listOf(fileA.virtualFile, fileB.virtualFile)
         })
 
         val snap = snapshot()!!
+        assertSame(snap, snapshot())
         assertEquals(BloodProjectIndex.SnapshotSource.INDEX, snap.source)
         assertEquals(1, indexCalls.get())
-        assertEquals(0, provider.calls.get())
         assertTrue(snap.byQualifiedName.containsKey("shop.add"))
+    }
+
+    /** The IDE index can lose a file that was moved away and back while the IDE was closed. */
+    fun testFileMissingFromTheIndexIsAddedByTheWorkspaceWalk() {
+        addBlood("package.blood", "Package { name: \"shop\" }\n")
+        val fileA = addBlood("a.blood", "namespace shop\npub fn clash() -> u64 { 1 }\n")
+        val fileB = addBlood("b.blood", "namespace shop\npub fn clash() -> u64 { 2 }\n")
+        val provider = Provider { listOf(fileA.virtualFile, fileB.virtualFile) }
+        index.setWorkspaceFileProviderForTests(provider)
+        index.setIndexFileProviderForTests(BloodIndexFileProvider { listOf(fileA.virtualFile) })
+
+        assertEquals("The index answers first", listOf(fileA), snapshot()!!.files)
+        PlatformTestUtil.waitWithEventsDispatching("The walk must add the missing file", { snapshot()!!.files.size == 2 }, 10)
+
+        val repaired = snapshot()!!
+        assertEquals(BloodProjectIndex.SnapshotSource.INDEX, repaired.source)
+        assertEquals(listOf("shop.clash"), repaired.duplicateGroups().map { it.qualifiedName })
+        assertEquals("One walk is enough", 1, provider.calls.get())
     }
 
     fun testIndexNotReadyFailureRetriesIndexAndNeverPoisonsSnapshot() {

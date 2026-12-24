@@ -15,6 +15,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Blood, with defaults for light and dark schemes. Before, all of them looked like plain text. Signatures in
   hover documentation use the same colours.
 
+### Fixed
+
+- A Blood file that was moved away and back while the IDE was closed could stay missing from the project, even
+  after a restart: its duplicate declarations were not reported and its names did not resolve. The IDE's file
+  index had lost the file. The plugin now compares that index with the project's files and has it repaired.
+
 ## [1.0.2]
 
 ### Added

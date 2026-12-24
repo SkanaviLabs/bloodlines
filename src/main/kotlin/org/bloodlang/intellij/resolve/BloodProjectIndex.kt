@@ -3,6 +3,7 @@
 
 package org.bloodlang.intellij.resolve
 
+import com.intellij.codeInsight.daemon.DaemonCodeAnalyzer
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ReadAction
@@ -32,6 +33,7 @@ import com.intellij.psi.PsiTreeChangeAdapter
 import com.intellij.psi.PsiTreeChangeEvent
 import com.intellij.psi.search.FileTypeIndex
 import com.intellij.psi.search.GlobalSearchScope
+import com.intellij.util.indexing.FileBasedIndex
 import org.bloodlang.intellij.BloodFileType
 import org.bloodlang.intellij.index.BloodDeclarationDiagnostics
 import org.bloodlang.intellij.index.BloodDuplicateDeclarationHook
@@ -65,6 +67,8 @@ import java.util.concurrent.ConcurrentHashMap
  *    the same files. If such a walk is needed on
  *    the EDT it is deferred to a pooled background thread under a read action;
  *    resolution uses the cached snapshot until the scan completes.
+ *  * **Cross-check.** The same walk runs once in the background in smart mode and
+ *    adds files that the index misses, see [addFilesMissedByIndex].
  *  * **Cache safety.** An [IndexNotReadyException] is caught before any
  *    inventory or snapshot is cached: an empty or partial snapshot can never
  *    poison the cache, and the next call retries either the index provider or
@@ -373,24 +377,45 @@ class BloodProjectIndex(private val project: Project) : Disposable {
         }
 
         val provider = indexFileProviderOverride ?: defaultIndexFileProvider
-        val found = normalizedInventory(provider.findBloodFiles(project))
+        val indexed = provider.findBloodFiles(project)
+        // An index override alone says which files exist; there is no walk to compare it with.
+        val crossCheck = indexFileProviderOverride == null || workspaceFileProviderOverride != null
 
-        synchronized(lock) {
-            smartInventory = found
-            smartInventoryDirty = false
-            // Seed the fallback inventory from the index result in production.
-            // When a test workspace provider is installed, leave the fallback
-            // inventory for that provider so tests observe its use.
-            if (workspaceFileProviderOverride == null && indexFileProviderOverride == null) {
-                fallbackInventory = found
-                fallbackInventoryDirty = false
+        val inventory = synchronized(lock) {
+            val walked = fallbackInventory.takeIf { crossCheck && !fallbackInventoryDirty }.orEmpty()
+            normalizedInventory(indexed + walked).also {
+                smartInventory = it
+                smartInventoryDirty = false
             }
-            return found
         }
+        if (crossCheck) scheduleFallbackScanIfNeeded()
+        return inventory
+    }
+
+    /**
+     * Adds [walked] files that the index does not list. The IDE can lose track of a file that was
+     * moved while it was closed, and keeps missing it after a restart; asking for a reindex
+     * repairs Find Usages and search as well.
+     */
+    private fun addFilesMissedByIndex(walked: List<VirtualFile>) {
+        val missed = synchronized(lock) {
+            val known = smartInventory?.takeIf { !smartInventoryDirty }?.toHashSet() ?: return
+            walked.filter { it !in known }.also {
+                if (it.isEmpty()) return
+                smartInventoryDirty = true
+                invalidateSnapshotWrapperLocked()
+            }
+        }
+        LOG.info("Blood files missing from the file type index: ${missed.size}")
+        ReadAction.nonBlocking {
+            missed.filter { it.isValid && it.fileType === BloodFileType }.forEach(FileBasedIndex.getInstance()::requestReindex)
+            DaemonCodeAnalyzer.getInstance(project).restart("Blood files missing from the file type index")
+        }.expireWith(this).executeSynchronously()
     }
 
     private fun normalizedInventory(files: Collection<VirtualFile>): List<VirtualFile> =
-        files.filter { it.isValid && BloodWorkspaceFiles.isBloodFile(it) }.distinctBy { it.path }.sortedBy { it.path }
+        files.filter { it.isValid && BloodWorkspaceFiles.isBloodFile(it) }
+            .sortedBy { it.path }.distinctBy { it.canonicalPath ?: it.path }
 
     private fun fallbackSnapshot(): Snapshot? {
         val provider = workspaceFileProviderOverride ?: defaultWorkspaceFileProvider
@@ -436,6 +461,7 @@ class BloodProjectIndex(private val project: Project) : Disposable {
         }
 
         ApplicationManager.getApplication().executeOnPooledThread {
+            var accepted: List<VirtualFile>? = null
             var result: List<VirtualFile>? = null
             try {
                 result = ReadAction.nonBlocking<List<VirtualFile>> {
@@ -456,9 +482,15 @@ class BloodProjectIndex(private val project: Project) : Disposable {
                     ) {
                         fallbackInventory = collected
                         fallbackInventoryDirty = false
+                        accepted = collected
                     }
                     if (activeScanId == scanId) activeScanId = null
                 }
+            }
+            try {
+                accepted?.let(::addFilesMissedByIndex)
+            } catch (_: ProcessCanceledException) {
+                // The project is closing.
             }
         }
     }

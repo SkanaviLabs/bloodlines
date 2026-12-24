@@ -58,6 +58,7 @@ interpolated references.</li>
 <li>Names are colored by role: functions, types, built-in types, type parameters, constants, enum variants, fields,
 parameters and namespaces. Each has its own entry in Settings | Editor | Color Scheme | Blood, with defaults for light
 and dark schemes.</li>
+<li>Fixed: a file moved while the IDE was closed could stay missing from name resolution and duplicate checks.</li>
 </ul>
 <p><b>1.0.2: first Marketplace release</b></p>
 <ul>

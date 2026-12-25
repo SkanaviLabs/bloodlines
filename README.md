@@ -110,6 +110,8 @@ the IntelliJ Platform. Only running code and creating projects use an installed 
   `$BLOOD_HOME`, the default directory (`~/.blood`, on Windows `%LOCALAPPDATA%\Programs\Blood`) and the `PATH`.
   `blood` chooses the version that a project pins with `toolchain`. A missing one is downloaded only after a click
   on **Install**: the plugin always sets `BLOOD_TOOLCHAIN_AUTO=0`. Windows is untested.
+  In a trusted checkout of [Bloodshot](https://github.com/anomalyco/bloodshot), the compiler that `bloodshot setup`
+  installed there is used when the pinned version is not installed otherwise.
 - **Duplicate declaration diagnostics**: a package may declare each qualified name once, whatever its kind
   or visibility. Without a `package.blood`, only duplicates within one file are reported. Violations are annotated as errors on their name identifier, using the current project snapshot in both
   smart and dumb mode; resolution follows the same duplicate-selection rules and leaves ambiguous names

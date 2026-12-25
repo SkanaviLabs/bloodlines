@@ -166,6 +166,22 @@ class BloodProjectIndexTest : BloodLightTestCase() {
         assertEquals(sources.sorted(), found.map { it.path })
     }
 
+    /** `bloodshot setup` leaves a copy of `pkg` next to the compiler. */
+    fun testPackagesOfAnInstalledToolchainAreNoDuplicates() {
+        for (root in listOf("pkg", ".toolchain/blood-0.0.23-f3fc22cb0/pkg")) {
+            myFixture.addFileToProject("$root/motion/package.blood", "Package { name: \"motion\" }\n")
+            addBlood("$root/motion/ease.blood", "namespace motion\npub fn ease(x: f32) -> f32 { x }\n")
+        }
+        myFixture.addFileToProject("src/package.blood", "Package { name: \"film\" }\n")
+        val film = addBlood("src/film.blood", "namespace film\npub fn main() { let a = motion.ease(1.0) }\n")
+        val target = film.findReferenceAt(film.text.indexOf("ease("))?.resolve()
+        assertEquals("/src/pkg/motion/ease.blood", target?.containingFile?.virtualFile?.path)
+        val found = ReadAction.computeBlocking<List<VirtualFile>, RuntimeException> {
+            VfsWorkspaceFileProvider().collectBloodFiles(project)
+        }
+        assertFalse(found.any { ".toolchain" in it.path })
+    }
+
     private fun declared(name: String): Boolean = snapshot()!!.byName.containsKey(name)
 
     fun testSmartAndDumbModeCoverTheSameFiles() {

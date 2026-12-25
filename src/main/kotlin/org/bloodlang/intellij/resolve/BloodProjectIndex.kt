@@ -748,7 +748,7 @@ class BloodProjectIndex(private val project: Project) : Disposable {
     /** Whether [path] can hold workspace sources: a Blood file or a directory in project content. */
     private fun isWorkspacePathLocked(path: String, isDirectory: Boolean): Boolean =
         (isDirectory || path.endsWith(".${BloodWorkspaceFiles.BLOOD_EXTENSION}", ignoreCase = true)) &&
-            contentRootPathsSnapshot.any { isUnderPath(path, it) && !BloodWorkspaceFiles.isStorePath(path, it) }
+            contentRootPathsSnapshot.any { isUnderPath(path, it) && !BloodWorkspaceFiles.isSkippedPath(path, it) }
 
     private fun isUnderPath(path: String, ancestor: String): Boolean =
         path == ancestor || path.startsWith("$ancestor/")

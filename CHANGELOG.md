@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.1.2]
+
+### Fixed
+
+- In a checkout of [Bloodshot](https://github.com/anomalyco/bloodshot), names of the shared packages did not resolve
+  after `bloodshot setup`, which leaves a second copy of them in `.toolchain`. That directory is now skipped.
+- Bloodshot's own compiler in `.toolchain` is used when the pinned version is not installed otherwise. It runs only in
+  trusted projects.
+- Programs and tests of Bloodshot's `src` and `tools` packages start in the root of the checkout, where their assets are.
+
 ## [1.1.1]
 
 ### Added

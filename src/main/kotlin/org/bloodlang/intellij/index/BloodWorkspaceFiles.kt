@@ -54,22 +54,30 @@ object BloodWorkspaceFiles {
     /** Compiler store directory; it holds stored copies of sources, never authored input. */
     const val STORE_DIRECTORY_NAME: String = ".blood"
 
+    /** Where Bloodshot installs its compiler, with a second copy of the packages that the project uses. */
+    const val TOOLCHAIN_DIRECTORY_NAME: String = ".toolchain"
+
+    private val SKIPPED_DIRECTORIES = listOf(STORE_DIRECTORY_NAME, TOOLCHAIN_DIRECTORY_NAME)
+
+    /** Whether a directory called [name] holds copies of sources instead of the project's own. */
+    fun isSkippedDirectory(name: String): Boolean = SKIPPED_DIRECTORIES.any { it.equals(name, ignoreCase = true) }
+
     fun isBloodFile(file: VirtualFile): Boolean =
         !file.isDirectory && file.extension?.equals(BLOOD_EXTENSION, ignoreCase = true) == true
 
-    /** Whether [path] is a compiler store, or lies in one, below the content root [rootPath]. */
-    fun isStorePath(path: String, rootPath: String): Boolean =
-        path.removePrefix(rootPath).split('/').any { it.equals(STORE_DIRECTORY_NAME, ignoreCase = true) }
+    /** Whether [path] is a skipped directory, or lies in one, below the content root [rootPath]. */
+    fun isSkippedPath(path: String, rootPath: String): Boolean =
+        path.removePrefix(rootPath).split('/').any(::isSkippedDirectory)
 
     /**
      * Whether [file] is a Blood source of the project: in project content, not
-     * excluded by the IDE and not in a compiler store. Directory names such as
+     * excluded by the IDE and not in a compiler store or installed toolchain. Directory names such as
      * `build` or `generated` are ordinary package directories in Blood.
      */
     fun isEligibleProjectFile(file: VirtualFile, fileIndex: ProjectFileIndex): Boolean {
         if (!file.isValid || !isBloodFile(file)) return false
         val root = fileIndex.getContentRootForFile(file) ?: return false
-        return !isStorePath(file.path, root.path)
+        return !isSkippedPath(file.path, root.path)
     }
 
     /** Applies [isEligibleProjectFile], drops symlinked duplicates and orders by path. */
@@ -100,7 +108,7 @@ class VfsWorkspaceFileProvider : BloodWorkspaceFileProvider {
                 if (BloodWorkspaceFiles.isBloodFile(file)) found.add(file)
                 true
             },
-            { file -> !file.isDirectory || file.name != BloodWorkspaceFiles.STORE_DIRECTORY_NAME },
+            { file -> !file.isDirectory || !BloodWorkspaceFiles.isSkippedDirectory(file.name) },
         )
         return BloodWorkspaceFiles.eligibleFiles(project, found)
     }

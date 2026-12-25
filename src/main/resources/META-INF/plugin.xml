@@ -9,8 +9,9 @@
 
     <description><![CDATA[
 <p><b>Supports Blood @BLOOD_VERSION@.</b></p>
-<p><b>Blood language support for IntelliJ IDEA</b>: highlighting, navigation, type-aware completion and safe
-refactorings for <code>.blood</code> files, including <code>package.blood</code> and <code>workspace.blood</code>.</p>
+<p><b>Blood language support for IntelliJ IDEA</b>: highlighting, navigation, type-aware completion, safe
+refactorings, running and testing for <code>.blood</code> files, including <code>package.blood</code> and
+<code>workspace.blood</code>.</p>
 <p>Editing runs natively in the IDE: <b>no compiler, toolchain or language server needed.</b> Running code and
 creating projects use your installed Blood toolchain, which is found automatically.</p>
 

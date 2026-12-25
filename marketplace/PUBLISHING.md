@@ -16,6 +16,8 @@
 - **Plugin ID** is `com.skanavi.bloodlines`. It can never change.
 - **Source code link:** <https://github.com/SkanaviLabs/bloodlines>.
 - The description comes from `plugin.xml` with each upload; screenshots are changed by hand on the plugin page.
+- `marketplace/demo/src/problems.blood` does not compile, on purpose. Leave it out of the copy of the demo that is run
+  for a screenshot. One test in `checkout_tests.blood` fails, also on purpose, to show the expected and actual values.
 
 ## Releases
 

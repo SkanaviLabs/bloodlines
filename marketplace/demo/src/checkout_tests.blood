@@ -1,0 +1,19 @@
+namespace shop.cart
+
+test "free shipping over the threshold" {
+    assert shipping(9000) == 0
+}
+
+test "small orders pay for shipping" {
+    assert shipping(1200) == 499
+}
+
+test "a line shows its quantity" {
+    let line = Line { sku: "mug", price: 1800, qty: 3 }
+    assert line.label() == "3 x mugs"
+}
+
+test "total of a line" {
+    let line = Line { sku: "tea", price: 1250, qty: 2 }
+    assert line.total() == 2500
+}

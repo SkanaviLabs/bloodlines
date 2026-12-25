@@ -133,7 +133,7 @@ intellijPlatform {
         }
 
         vendor {
-            name = "AI Security Engineering LLC d/b/a Skanavi"
+            name = "Skanavi Labs"
         }
     }
 

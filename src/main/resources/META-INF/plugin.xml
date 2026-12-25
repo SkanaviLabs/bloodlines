@@ -5,7 +5,7 @@
 <idea-plugin xmlns:xi="http://www.w3.org/2001/XInclude">
     <id>com.skanavi.bloodlines</id>
     <name>bloodlines</name>
-    <vendor>AI Security Engineering LLC d/b/a Skanavi</vendor>
+    <vendor>Skanavi Labs</vendor>
 
     <description><![CDATA[
 <p><b>Supports Blood @BLOOD_VERSION@.</b></p>

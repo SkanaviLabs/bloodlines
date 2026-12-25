@@ -51,7 +51,7 @@ class BloodRealToolchainNewProjectTest : BloodNewProjectTestCase() {
     fun testNormalisationAgreesWithTheCli() {
         val blood = blood ?: return
         for ((directory, name) in BloodPackageNameTest.NORMALISED) {
-            val output = run(blood, root, "new", "./$directory", "--json")
+            val output = run(blood, root, "new", "./$directory", "--lib", "--json")
             assertNull(BloodProjectGenerator.failure(output))
             assertTrue(output.stdout, output.stdout.contains("\"name\":\"$name\""))
         }

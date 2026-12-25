@@ -10,7 +10,6 @@ class BloodPackageNameTest : TestCase() {
 
     fun testDirectoryNamesAreNormalisedAsByTheCli() {
         for ((directory, name) in NORMALISED) assertEquals(name, BloodPackageName.fromDirectory(directory))
-        assertEquals("_lead", BloodPackageName.fromDirectory("-lead"))
     }
 
     fun testValidNames() {
@@ -36,7 +35,7 @@ class BloodPackageNameTest : TestCase() {
 
     /** What Blood 0.0.23 does; [BloodRealToolchainNewProjectTest] compares these lists with the real CLI. */
     companion object {
-        val NORMALISED: Map<String, String> = mapOf("my-app" to "my_app", "MyApp" to "myapp", "a-b.c-d" to "a_b.c_d")
+        val NORMALISED: Map<String, String> = mapOf("my-app" to "my_app", "MyApp" to "myapp", "a-b.c-d" to "a_b.c_d", "-lead" to "_lead")
 
         val VALID: List<String> = listOf(
             "app", "MyApp", "my_app", "a.b", "_x", "__", "_1", "main", "core", "prelude", "a.blood", "x.std", "Blood",

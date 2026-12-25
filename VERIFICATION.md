@@ -1,14 +1,22 @@
 # Verification
 
-Date: 2026-12-24, for 1.1.0 and Blood 0.0.22, on uncommitted changes based on `f79fcad`, on macOS (Apple Silicon).
+Date: 2026-12-25, for 1.1.1 and Blood 0.0.23, on macOS (Apple Silicon).
 
 ## Tests
 
-`./gradlew test` with `BLOOD_COMPILER` set to Blood 0.0.22: **853 tests**, 0 failures, 0 errors, 0 skipped. With that
+`./gradlew test` with `BLOOD_COMPILER` set to Blood 0.0.23: **857 tests**, 0 failures, 0 errors, 0 skipped. With that
 variable the run includes the end-to-end tests of New Project and of the run configurations with the real compiler. Without
 it, as on GitHub, those do nothing.
 
+## Official Blood release
+
+`scripts/check-blood-release.sh` with Blood 0.0.23: all 6,135 files of the official repository parse without errors, the
+vocabulary matches, and the plugin agrees with the compiler on 1,046 of 1,092 samples from Blood's parser tests. The other 46
+are listed in `src/test/resources/blood-known-disagreements.txt`: refused code that the plugin does not report.
+
 ## Tried in IntelliJ IDEA 2026.3.2
+
+Last done for 1.1.0 with Blood 0.0.22; nothing was tried by hand for 1.1.1.
 
 In a sandbox IDE (`./gradlew runIde`) with the real toolchain:
 
@@ -30,10 +38,6 @@ test, and did not come back in the IDE.
 `./gradlew buildPlugin verifyPluginProjectConfiguration verifyPluginStructure verifyPlugin`: **Compatible** with
 IU-263.9005.84 (IntelliJ IDEA 2026.3.2), the only IDE verified. It reports one use of an experimental API,
 `UIWizardUtil.runAfterOpened`, in the New Project wizard.
-
-## Official Blood release
-
-`scripts/check-blood-release.sh` was last run for 1.0.4, with Blood 0.0.22. The lexer and parser have not changed since.
 
 ## Not verified
 

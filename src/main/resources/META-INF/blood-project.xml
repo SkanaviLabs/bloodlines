@@ -1,0 +1,12 @@
+<!-- New Blood projects. Included by plugin.xml. -->
+<idea-plugin>
+    <extensions defaultExtensionNs="com.intellij">
+        <!-- New Project and New Module of IntelliJ IDEA. -->
+        <newProjectWizard.languageGenerator
+            implementation="org.bloodlang.intellij.newproject.BloodNewProjectWizard"/>
+
+        <!-- New Project of the IDEs that open directories. IntelliJ IDEA does not show it. -->
+        <directoryProjectGenerator
+            implementation="org.bloodlang.intellij.newproject.BloodDirectoryProjectGenerator"/>
+    </extensions>
+</idea-plugin>

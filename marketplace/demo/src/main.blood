@@ -1,0 +1,7 @@
+namespace shop.cart
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let tea = Line { sku: "green tea", price: 1250, qty: 2 }
+    let mug = Line { sku: "mug", price: 1800 }
+    std.sys.Stdio.write_out("${checkout(tea, mug)}\n")?
+}

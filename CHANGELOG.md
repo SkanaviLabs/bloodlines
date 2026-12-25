@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.1.0]
+
+### Added
+
+- **New Project | Blood** creates an application, a library or a workspace with `blood new`. Files that already exist
+  are never overwritten.
+- Run configurations for programs (`blood run`), tests (`blood test`) and other commands such as `blood check`, with
+  gutter icons on `main`, `test` and `prop`. Tests are shown in the test tree with expected and actual values,
+  navigation to the source and Rerun Failed Tests. File locations in the output are links.
+- Detection of the Blood toolchain in `$BLOOD_HOME`, its default directory and the `PATH`, and a page for another
+  path: Settings | Languages & Frameworks | Blood. Editing still needs no toolchain.
+- A pinned toolchain version that is missing is reported with a link that installs it. The plugin never lets `blood`
+  download a version by itself.
+
 ## [1.0.4]
 
 ### Added

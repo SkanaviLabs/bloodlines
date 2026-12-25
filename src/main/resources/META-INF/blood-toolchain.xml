@@ -1,0 +1,12 @@
+<!-- The Blood toolchain: its settings page and notifications. Included by plugin.xml. -->
+<idea-plugin>
+    <extensions defaultExtensionNs="com.intellij">
+        <applicationConfigurable
+            parentId="language"
+            id="org.bloodlang.intellij.toolchain"
+            instance="org.bloodlang.intellij.toolchain.BloodToolchainConfigurable"
+            displayName="Blood"/>
+
+        <notificationGroup id="Blood" displayType="BALLOON"/>
+    </extensions>
+</idea-plugin>

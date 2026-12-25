@@ -9,9 +9,11 @@
 
     <description><![CDATA[
 <p><b>Supports Blood @BLOOD_VERSION@.</b></p>
-<p><b>Blood language support for IntelliJ IDEA</b>: highlighting, navigation, type-aware completion and safe
-refactorings for <code>.blood</code> files, including <code>package.blood</code> and <code>workspace.blood</code>.</p>
-<p>Everything runs natively in the IDE. <b>No compiler, toolchain or language server to install.</b></p>
+<p><b>Blood language support for IntelliJ IDEA</b>: highlighting, navigation, type-aware completion, safe
+refactorings, running and testing for <code>.blood</code> files, including <code>package.blood</code> and
+<code>workspace.blood</code>.</p>
+<p>Editing runs natively in the IDE: <b>no compiler, toolchain or language server needed.</b> Running code and
+creating projects use your installed Blood toolchain, which is found automatically.</p>
 
 <h2>Read</h2>
 <ul>
@@ -48,12 +50,27 @@ interpolated references.</li>
 <li><b>Safe Delete</b> that checks usages, call sites and implementations first.</li>
 </ul>
 
-<p>There is no code formatter, compiler integration or debugger.</p>
+<h2>Run</h2>
+<ul>
+<li><b>New Project</b> for an application, library or workspace, created by <code>blood new</code>.</li>
+<li><b>Run configurations</b> for programs, tests and commands such as <code>blood check</code>, with gutter icons on
+<code>main</code> and tests.</li>
+<li><b>Test results</b> in the IDE's test tree, with expected and actual values and Rerun Failed Tests.</li>
+</ul>
+
+<p>There is no code formatter or debugger, and compiler errors are shown only for runs, not while you type.</p>
 <p><a href="https://blood-lang.org/">About the Blood language</a> · Open source under the
 <a href="https://www.apache.org/licenses/LICENSE-2.0">Apache License 2.0</a> <br/>Copyright 2026 Stanislav Yurin, AI Security Engineering LLC d/b/a Skanavi</p>
     ]]></description>
 
     <change-notes><![CDATA[
+<p><b>1.1.0</b></p>
+<ul>
+<li>New Project creates Blood applications, libraries and workspaces.</li>
+<li>Run configurations for programs, tests and other <code>blood</code> commands, with gutter icons and a test tree.</li>
+<li>The Blood toolchain is found automatically; Settings | Languages &amp; Frameworks | Blood sets another one. A version
+that a project pins is downloaded only when you ask for it.</li>
+</ul>
 <p><b>1.0.4</b></p>
 <ul>
 <li>Checked against Blood 0.0.22: all of its source files parse without errors.</li>
@@ -79,6 +96,8 @@ and dark schemes.</li>
     ]]></change-notes>
 
     <depends>com.intellij.modules.platform</depends>
+    <!-- The bundled plugin with the test results tree. -->
+    <depends>com.intellij.platform.testRunner</depends>
 
     <extensions defaultExtensionNs="com.intellij">
         <fileType
@@ -198,4 +217,7 @@ and dark schemes.</li>
 
     <!-- Safe Delete and Extract Variable/Function registrations. -->
     <xi:include href="blood-refactoring.xml"/>
+    <xi:include href="blood-toolchain.xml"/>
+    <xi:include href="blood-run.xml"/>
+    <xi:include href="blood-project.xml"/>
 </idea-plugin>

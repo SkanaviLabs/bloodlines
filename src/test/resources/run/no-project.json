@@ -1,0 +1,1 @@
+{"ok":false,"error":"no_project","message":"no Blood workspace or package found in /project (no workspace.blood or package.blood); pass --db DIR to read a stored branch"}

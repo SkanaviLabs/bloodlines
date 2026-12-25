@@ -3,9 +3,9 @@
 Native IntelliJ IDEA support for the [Blood](https://blood-lang.org/) programming language:
 `.blood` source files, including `package.blood` and `workspace.blood` manifests.
 
-The plugin is self-contained. It does **not** need the `blood` compiler, a toolchain install, or a
-language server to provide its editor features; lexing, parsing, name resolution, type inference and
-refactoring are implemented natively on the IntelliJ Platform.
+The editor features are self-contained. They do **not** need the `blood` compiler, a toolchain install, or a
+language server; lexing, parsing, name resolution, type inference and refactoring are implemented natively on
+the IntelliJ Platform. Only running code and creating projects use an installed Blood toolchain.
 
 ## Features
 
@@ -90,6 +90,19 @@ refactoring are implemented natively on the IntelliJ Platform.
   files share, otherwise that of the parent folders up to the package root, otherwise the `name` in
   `package.blood`. Folder names are not appended, because Blood subfolders keep their parent's namespace. The
   text can be changed under **Settings | Editor | File and Code Templates | Code**.
+- **New Project | Blood** runs `blood new` for an application, a library or a workspace with a first package. Files
+  that already exist in the directory are never overwritten.
+- **Run configurations** of the type **Blood**:
+  - *Program* (`blood run`) for a function of a package or a script file, *Test* (`blood test`) for the project, a file
+    or a single test, and *Command* for `check`, `build`, `lint` and other verbs;
+  - gutter icons and context menu entries for `main`, `test` and `prop`, and for files and directories with tests;
+  - a test tree with expected and actual values, captured output, compile errors of refused tests, navigation and
+    Rerun Failed Tests. `blood test` reports at its end, so the tree fills only then and shows no durations;
+  - links for the `file:line:column` locations in the output.
+- **Toolchain detection**: the path under **Settings | Languages & Frameworks | Blood** if there is one, otherwise
+  `$BLOOD_HOME`, the default directory (`~/.blood`, on Windows `%LOCALAPPDATA%\Programs\Blood`) and the `PATH`.
+  `blood` chooses the version that a project pins with `toolchain`. A missing one is downloaded only after a click
+  on **Install**: the plugin always sets `BLOOD_TOOLCHAIN_AUTO=0`. Windows is untested.
 - **Duplicate declaration diagnostics**: a package may declare each qualified name once, whatever its kind
   or visibility. Without a `package.blood`, only duplicates within one file are reported. Violations are annotated as errors on their name identifier, using the current project snapshot in both
   smart and dumb mode; resolution follows the same duplicate-selection rules and leaves ambiguous names
@@ -101,6 +114,7 @@ Screenshots are in [`marketplace/screenshots/`](marketplace/screenshots); releas
 ## Requirements
 
 - IntelliJ IDEA **2026.3 or newer** (`sinceBuild = 263`; there is no `untilBuild`).
+- For running code and creating projects: a [Blood](https://github.com/anomalyco/blood) toolchain; checked with 0.0.22.
 - For building: a JDK 25 toolchain (Gradle's foojay resolver can provision one if it is missing) and
   network access on the first build for Gradle and IntelliJ Platform artifacts.
 
@@ -188,7 +202,10 @@ compilation and tests see it.
 | Editor | `editor/` (completion, brace matcher, quotes, Enter and indentation, folding, structure view, breadcrumbs, Go to Class/Symbol), `BloodCommenter.kt` (line comments only) |
 | Hover | `documentation/BloodDocumentationTarget.kt`, `documentation/BloodDocumentationRenderer.kt` |
 | New file | `newfile/BloodNewFileAction.kt`, `newfile/BloodNamespaceSuggester.kt`, `resources/fileTemplates/internal/Blood File.blood.ft` |
-| Registration | `src/main/resources/META-INF/plugin.xml` and `src/main/resources/META-INF/blood-refactoring.xml` (XInclude for Safe Delete and Extract actions) |
+| Toolchain | `toolchain/` (detection, pinned versions, command lines, installation on request, settings page) |
+| Run configurations | `run/` (configurations and editors, producers and gutter icons, `BloodProgramRunner.kt`, which starts `blood` off the event-dispatch thread, test report and tree, console links) |
+| New project | `newproject/` (wizard for IntelliJ IDEA, generator for the smaller IDEs, `blood new` in a temporary directory) |
+| Registration | `src/main/resources/META-INF/plugin.xml` and the files it includes: `blood-refactoring.xml`, `blood-toolchain.xml`, `blood-run.xml`, `blood-project.xml` |
 
 Resolution order for an identifier or the first segment of a dotted path:
 
@@ -237,7 +254,8 @@ Usages and Rename. The parser reports syntax errors as annotations and recovers 
 field, arm and declaration boundaries so subsequent code remains usable. The plugin operates on the
 project's Blood files directly and is self-contained: lexing, parsing, semantic inference, resolution,
 diagnostics and refactorings run on the IntelliJ Platform without invoking the `blood` compiler or a
-language server.
+language server. The compiler is started only by run configurations, New Project and the check of the
+toolchain's version.
 
 ## License
 

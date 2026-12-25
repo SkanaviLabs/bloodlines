@@ -1,1 +1,4 @@
-Package { name: "shop" }
+Package {
+    name: "shop"
+    entry: "shop.cart.main"
+}

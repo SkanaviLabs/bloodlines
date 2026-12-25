@@ -10,7 +10,7 @@ impl Priced for Line {
     fn cents(x: Line) -> u64 { x.total() }
 }
 
-fn reserve(line: Line) -> Line fails { OutOfStock } {
+fn reserve(move line: Line) -> Line fails { OutOfStock } {
     if line.qty > 100 { fail OutOfStock { sku: line.sku } } else { line }
 }
 
@@ -28,8 +28,4 @@ pub fn checkout(first: Line, second: Line) -> str {
         .Shipped { tracking } => "shipped: $tracking",
     }
     "${first.label()}: $due cents, $note"
-}
-
-test "free shipping over the threshold" {
-    assert shipping(9000) == 0
 }

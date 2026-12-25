@@ -3,9 +3,16 @@
 Native IntelliJ IDEA support for the [Blood](https://blood-lang.org/) programming language:
 `.blood` source files, including `package.blood` and `workspace.blood` manifests.
 
+**Plugin page:** <https://plugins.jetbrains.com/plugin/37719-bloodlines>
+
 The editor features are self-contained. They do **not** need the `blood` compiler, a toolchain install, or a
 language server; lexing, parsing, name resolution, type inference and refactoring are implemented natively on
 the IntelliJ Platform. Only running code and creating projects use an installed Blood toolchain.
+
+> [!NOTE]
+> This repository is automated: it checks daily for new Blood releases and adopts their syntax and language
+> changes. Please report bugs and requests in [issues](https://github.com/SkanaviLabs/bloodlines/issues);
+> external pull requests are not accepted.
 
 ## Features
 

@@ -1,7 +1,7 @@
 # Supporting a new Blood release
 
 `bloodVersion` in `gradle.properties` is the Blood release the plugin supports. The Marketplace description
-names it in its first line, which is what people see when they browse plugins in the IDE. A scheduled Claude task follows this page twice a week; it can also be done by hand.
+names it in its first line, which is what people see when they browse plugins in the IDE. A scheduled Claude task follows this page daily; it can also be done by hand.
 
 ## 1. Is there a new release?
 

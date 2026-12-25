@@ -129,6 +129,24 @@ test "says \"hi\" \u{e9}${'$'}${'$'}\x41\n" { <caret>assert true }
         assertEquals(listOf("All tests in a | /w/libs/a | test ."), describe(directory("w/libs/a")))
     }
 
+    /** Films and tests of Bloodshot name their assets relative to the checkout. */
+    fun testBloodshotRunsInItsRoot() {
+        add("b/workspace.blood", "Workspace { members: [\"src\", \"tools\", \"pkg/ui\"] }")
+        add("b/scripts/bloodshot", "")
+        for (path in listOf("src", "tools", "pkg/ui", "tools/farm")) manifest("b/$path", "x")
+        add("b/tools/farm/workspace.blood", "Workspace { members: [\".\"] }")
+        val film = at("b/src/examples/cup.blood", "namespace bloodshot.cup\nfn main() { <caret> }\ntest \"x\" {}").containingFile
+        assertSameElements(
+            describe(film),
+            "bloodshot.cup.main | /b | run bloodshot.cup.main", "Tests in src/examples/cup.blood | /b | test src/examples/cup.blood",
+        )
+        assertEquals(listOf("Tests in src | /b | test ./src"), describe(directory("b/src")))
+        assertEquals("tools.flow.main | /b | run tools.flow.main", describe(at("b/tools/flow.blood", "namespace tools.flow\nfn main() { <caret> }")).first())
+        // Other packages, and those with a workspace of their own, keep their directory.
+        assertEquals("ui.main | /b/pkg/ui | run ui.main", describe(at("b/pkg/ui/a.blood", "namespace ui\nfn main() { <caret> }")).first())
+        assertEquals("farm.main | /b/tools/farm | run farm.main", describe(at("b/tools/farm/a.blood", "namespace farm\nfn main() { <caret> }")).first())
+    }
+
     fun testExistingConfigurationIsReused() {
         manifest("p")
         val manager = RunManager.getInstance(project)

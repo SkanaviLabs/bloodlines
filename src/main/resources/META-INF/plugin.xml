@@ -64,6 +64,12 @@ interpolated references.</li>
     ]]></description>
 
     <change-notes><![CDATA[
+<p><b>1.1.2</b></p>
+<ul>
+<li>Fixes for checkouts of <a href="https://github.com/anomalyco/bloodshot">Bloodshot</a>:
+names of its shared packages resolve after <code>bloodshot setup</code>, its own compiler is used when the pinned
+version is not installed otherwise, and its programs and tests start where their assets are.</li>
+</ul>
 <p><b>1.1.1</b></p>
 <ul>
 <li>Checked against Blood 0.0.23: all of its source files parse without errors.</li>

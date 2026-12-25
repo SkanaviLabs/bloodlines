@@ -1,10 +1,10 @@
 # Verification
 
-Date: 2026-12-25, for 1.1.1 and Blood 0.0.23, on macOS (Apple Silicon).
+Date: 2026-12-25, for 1.1.2 and Blood 0.0.23, on macOS (Apple Silicon).
 
 ## Tests
 
-`./gradlew test` with `BLOOD_COMPILER` set to Blood 0.0.23: **857 tests**, 0 failures, 0 errors, 0 skipped. With that
+`./gradlew test` with `BLOOD_COMPILER` set to Blood 0.0.23: **864 tests**, 0 failures, 0 errors, 0 skipped. With that
 variable the run includes the end-to-end tests of New Project and of the run configurations with the real compiler. Without
 it, as on GitHub, those do nothing.
 
@@ -16,7 +16,17 @@ are listed in `src/test/resources/blood-known-disagreements.txt`: refused code t
 
 ## Tried in IntelliJ IDEA 2026.3.2
 
-Last done for 1.1.0 with Blood 0.0.22; nothing was tried by hand for 1.1.1.
+For 1.1.2, in a sandbox IDE with a copy of [Bloodshot](https://github.com/anomalyco/bloodshot) 0.1.0 after
+`bloodshot setup`, on a machine whose own Blood is 0.0.22:
+
+- In Safe Mode the IDE offers no way to run a film. In the trusted project the film Celadon was built with the compiler in
+  `.toolchain`, and it ran in the root of the checkout until it was stopped.
+- Go to Declaration on `ui.clamp01` opened the function in `abi.blood`. The IDE did not show which copy that was; a temporary
+  test with all Blood files of Bloodshot's `src`, `pkg` and `.toolchain` resolved it to `pkg/ui/gpu/abi.blood`.
+- Names have the colors of their roles. After a switch from Safe Mode to trusted, colors and navigation were missing until
+  the project was opened again. Whether the IDE or the plugin causes that was not examined.
+
+The rest was last tried for 1.1.0 with Blood 0.0.22:
 
 In a sandbox IDE (`./gradlew runIde`) with the real toolchain:
 
@@ -45,4 +55,4 @@ IU-263.9005.84 (IntelliJ IDEA 2026.3.2), the only IDE verified. It reports one u
   installation of a missing version, the run configuration editors, Stop, New Module, and the error
   color on the settings page.
 - PyCharm, GoLand and other smaller IDEs, and Windows.
-- `signPlugin` and `publishPlugin` were not run, and neither was the release workflow.
+- `signPlugin` and `publishPlugin` were not run by hand; the release workflow runs them.

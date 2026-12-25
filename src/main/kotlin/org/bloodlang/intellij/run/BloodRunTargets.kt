@@ -18,6 +18,7 @@ import org.bloodlang.intellij.psi.BloodNamedElementImpl
 import org.bloodlang.intellij.resolve.BloodFileModel
 import org.bloodlang.intellij.resolve.BloodProjectIndex
 import org.bloodlang.intellij.semantics.BloodPsiNav
+import org.bloodlang.intellij.toolchain.BloodshotCheckout
 import org.bloodlang.intellij.BloodTypes as T
 
 /** What the `blood` command can run in a source file, and the names it knows these things by. */
@@ -32,9 +33,11 @@ internal object BloodRunTargets {
     /**
      * The directory to run `blood` in: the nearest one with a manifest. From a workspace member everything works,
      * including the member's own `entry`, and packages that the workspace does not list work only from there.
+     * The main packages of Bloodshot are the exception: they look for their assets in the root of the checkout.
      */
     fun projectRoot(start: VirtualFile?): VirtualFile? =
         generateSequence(start) { it.parent }.firstOrNull { directory -> MANIFESTS.any { directory.findChild(it) != null } }
+            ?.let { BloodshotCheckout.rootOfPackage(it) ?: it }
 
     fun fileOnDisk(file: PsiFile): VirtualFile? = file.originalFile.virtualFile?.takeIf { it !is LightVirtualFile }
 

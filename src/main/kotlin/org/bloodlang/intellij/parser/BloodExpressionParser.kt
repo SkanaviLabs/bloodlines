@@ -859,6 +859,10 @@ internal abstract class BloodExpressionParser(b: PsiBuilder) : BloodPatternParse
         return true
     }
 
+    /**
+     * `(a, b, label: c, ..base)`. The labels fill one struct parameter, and the [T.SPREAD_FIELD] after
+     * them gives its other fields. Without a label before it, `..` can only splice.
+     */
     protected fun parseArgumentList() {
         val close = closerOf(pos)
         val list = mark()
@@ -873,6 +877,9 @@ internal abstract class BloodExpressionParser(b: PsiBuilder) : BloodPatternParse
                 val parsed = parseExpression()
                 argument?.done(T.NAMED_ARGUMENT)
                 parsed
+            } else if (labeled && at(T.DOTDOT)) {
+                argument?.drop()
+                parseUpdate(T.RPAREN, "a call's labels")
             } else {
                 if (labeled && !at(T.COMMA)) {
                     error("a positional argument cannot follow a label: write positional arguments first, or label this argument")
@@ -938,7 +945,7 @@ internal abstract class BloodExpressionParser(b: PsiBuilder) : BloodPatternParse
         advance() // {
         parseItems(T.RBRACE, "}", close) {
             when {
-                at(T.DOTDOT) -> parseUpdate()
+                at(T.DOTDOT) -> parseUpdate(T.RBRACE, "a struct literal's fields")
                 !atName() -> {
                     error("expected a field label or `..`")
                     false
@@ -958,14 +965,14 @@ internal abstract class BloodExpressionParser(b: PsiBuilder) : BloodPatternParse
         m?.done(T.STRUCT_LITERAL)
     }
 
-    /** `..base`, which must be the last entry; in a quote also a `..$fields` splice. */
-    private fun parseUpdate(): Boolean {
+    /** `..base`, which must be the last entry before [closer]; in a quote also a `..$fields` splice. */
+    private fun parseUpdate(closer: IElementType, entries: String): Boolean {
         val spread = mark()
         advance() // ..
         val parsed = parseBodyExpression()
         spread?.done(T.SPREAD_FIELD)
-        if (parsed && !at(T.RBRACE) && !(at(T.COMMA) && kind(pos + 1) === T.RBRACE)) {
-            error("`..` ends a struct literal's fields")
+        if (parsed && !at(closer) && !(at(T.COMMA) && kind(pos + 1) === closer)) {
+            error("`..` ends $entries")
         }
         return parsed
     }
@@ -1019,7 +1026,7 @@ internal abstract class BloodExpressionParser(b: PsiBuilder) : BloodPatternParse
     private fun parseHoleType() {
         val type = mark()
         val start = pos
-        parseType(fatArrow = false)
+        parseType()
         if (pos > start) type?.done(T.TYPE_EXPR) else type?.drop()
     }
 

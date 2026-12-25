@@ -121,7 +121,7 @@ Screenshots are in [`marketplace/screenshots/`](marketplace/screenshots); releas
 ## Requirements
 
 - IntelliJ IDEA **2026.3 or newer** (`sinceBuild = 263`; there is no `untilBuild`).
-- For running code and creating projects: a [Blood](https://github.com/anomalyco/blood) toolchain; checked with 0.0.22.
+- For running code and creating projects: a [Blood](https://github.com/anomalyco/blood) toolchain; checked with 0.0.23.
 - For building: a JDK 25 toolchain (Gradle's foojay resolver can provision one if it is missing) and
   network access on the first build for Gradle and IntelliJ Platform artifacts.
 

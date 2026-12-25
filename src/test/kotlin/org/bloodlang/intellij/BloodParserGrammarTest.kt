@@ -138,6 +138,24 @@ class BloodParserGrammarTest : BloodLightTestCase() {
         assertNoErrors(configure("fn f() -> u64 { " + "if a { 1 } else ".repeat(3_000) + "{ 2 } }"))
     }
 
+    fun testBraceAfterATestedVariantIsItsBodyBeforeABlockOnTheNextLine() {
+        assertNoErrors(configure("fn f(m: Mode) {\n if m is .Idle { step() }\n { stop() }\n}"))
+        assertEquals(listOf("m is .Idle"), nodes(T.IS_EXPR).map { it.text })
+        assertEquals("if m is .Idle { step() }", nodes(T.IF_EXPR).single().text)
+        assertNoErrors(configure("fn f(m: Mode) {\n if m is .Idle {}\n { stop() }\n}"))
+        assertEquals("if m is .Idle {}", nodes(T.IF_EXPR).single().text)
+        assertNoErrors(configure("fn f(m: Mode) {\n if m is .Paid { at }\n { stop(at) }\n}"))
+        assertEquals(listOf("m is .Paid { at }"), nodes(T.IS_EXPR).map { it.text })
+    }
+
+    fun testBracesOfAlternativesInAConditionHoldTheirFields() {
+        for (header in listOf("if", "while")) {
+            assertNoErrors(configure("fn f(w: W) { $header w is .Create { id } | .Copy { id } { use(id) } }"))
+            assertEquals(listOf("w is .Create { id } | .Copy { id }"), nodes(T.IS_EXPR).map { it.text })
+            assertEquals(2, nodes(T.BINDER).count { it.text == "id" })
+        }
+    }
+
     fun testDeepNestingIsBoundedInTypesAndPatterns() {
         val deep = 10_000
         for (code in listOf(
@@ -311,6 +329,46 @@ class BloodParserGrammarTest : BloodLightTestCase() {
         """
         fn f() { scope(max_concurrency = 4u32) { () } }
         """,
+        """
+        struct O { gap: u64 = 0, pad: u64 = 0 }
+        fn g(n: u64, o: O) -> u64 { n + o.gap + o.pad }
+        fn f(o: O) -> u64 { g(1, gap: 2, ..o) + g(1, gap: 2
+         ..o,
+        ) }
+        """,
+        """
+        fn g(f: (u64, u64) -> u64, h: () -> u64) -> u64 { f(1, h()) }
+        fn f() -> u64 { g({ (a: u64, b: u64) -> u64 => a + b }, { => 2 }) }
+        """,
+        """
+        enum M { Idle, Busy }
+        fn g() {}
+        fn f(m: M) {
+          if m is .Idle {}
+          { g() }
+          while m is .Idle { return }
+          { g() }
+        }
+        """,
+        """
+        enum M { A { x: u64 }, B }
+        fn f(m: M) -> u64 {
+          if m is .A { x }
+          { x } else { 0 }
+        }
+        """,
+        """
+        enum W { Create { id: u64 }, Copy { id: u64 }, Move(u64) }
+        fn f(w: W) -> u64 { if w is .Create { id } | .Copy { id } && id > 0 { id } else { 0 } }
+        fn g(w: W) -> u64 { match w is .Create { id } | .Move(id) { true => 1, false => 0 } }
+        """,
+        """
+        enum E { A, B }
+        fn f(x: E) {
+          if x is .A {}
+          |y: u64| y
+        }
+        """,
         )
 
         val REFUSED = listOf(
@@ -437,6 +495,29 @@ class BloodParserGrammarTest : BloodLightTestCase() {
         """,
         """
         fn f() { scope(max_concurrency = 2.5) { () } }
+        """,
+        """
+        fn f(g: (u64) => u64) {}
+        """,
+        """
+        struct S { g: () => u64 }
+        """,
+        """
+        struct O { gap: u64 = 0 }
+        fn g(n: u64, o: O) {}
+        fn f(o: O) { g(1, ..o) }
+        """,
+        """
+        struct O { gap: u64 = 0, pad: u64 = 0 }
+        fn g(n: u64, o: O) {}
+        fn f(o: O) { g(1, gap: 2, ..o, pad: 3) }
+        """,
+        """
+        enum M { Idle, Busy }
+        fn f(m: M) -> u64 {
+          if m is .Idle {}
+          { 1 } else { 0 }
+        }
         """,
         )
     }

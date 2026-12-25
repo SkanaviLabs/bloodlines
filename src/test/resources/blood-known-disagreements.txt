@@ -1,10 +1,6 @@
 # Sources from Blood's own parser tests on which the plugin and the compiler still differ, one per line
 # (`\n` is a line break, `\\` a backslash). BloodCompilerAgreementTest fails for a difference that is not
-# listed here and for a line that no longer differs. Reviewed for Blood 0.0.22.
-
-# FALSE: valid code the plugin reports as an error. Fix these first.
-fn f() {\nmatch k { _ if a < |x| -> fn() -> A\n(c) => d > (0), _ => false }\n}
-fn f() {\nmatch k { _ if a < (b, |c| from { y }) => d > (0), _ => false }\n}
+# listed here and for a line that no longer differs. Reviewed for Blood 0.0.23.
 
 # MISSED: code the compiler refuses and the plugin does not report.
 fn f() {\n[1; 0]\n}

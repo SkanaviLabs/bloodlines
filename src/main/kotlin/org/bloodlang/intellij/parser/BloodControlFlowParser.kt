@@ -183,13 +183,13 @@ internal abstract class BloodControlFlowParser(b: PsiBuilder) : BloodExpressionP
         if (at(T.LPAREN)) {
             val close = closerOf(pos)
             advance()
-            parseItems(T.RPAREN, ")", close) { parseClosureParameter(fatArrow = false) }
+            parseItems(T.RPAREN, ")", close) { parseClosureParameter() }
         } else {
             while (!at(T.FAT_ARROW) && !at(T.ARROW)) {
-                if (!parseClosureParameter(fatArrow = false) || !eat(T.COMMA)) break
+                if (!parseClosureParameter() || !eat(T.COMMA)) break
             }
         }
-        if (eat(T.ARROW)) parseType(fatArrow = false)
+        if (eat(T.ARROW)) parseType()
         expect(T.FAT_ARROW, "=>")
         parseStatements()
         m?.done(T.CLOSURE)
@@ -209,19 +209,19 @@ internal abstract class BloodControlFlowParser(b: PsiBuilder) : BloodExpressionP
             advance()
         } else {
             advance() // |
-            parseItems(T.PIPE, "|", close = -1) { parseClosureParameter(fatArrow = true) }
+            parseItems(T.PIPE, "|", close = -1) { parseClosureParameter() }
         }
         if (eat(T.ARROW)) parseType()
         parseInCondition(literals)
         m?.done(T.CLOSURE)
     }
 
-    private fun parseClosureParameter(fatArrow: Boolean): Boolean {
+    private fun parseClosureParameter(): Boolean {
         parseParameterModifier()
         when {
             atKeyword("_") -> advance()
             isParameterPattern() -> {
-                parseParameterPattern(fatArrow)
+                parseParameterPattern()
                 return true
             }
             atName() -> declareBinder()
@@ -230,7 +230,7 @@ internal abstract class BloodControlFlowParser(b: PsiBuilder) : BloodExpressionP
                 return false
             }
         }
-        return !eat(T.COLON) || parseType(fatArrow)
+        return !eat(T.COLON) || parseType()
     }
 
     protected fun parseParameterModifier() {
@@ -253,11 +253,11 @@ internal abstract class BloodControlFlowParser(b: PsiBuilder) : BloodExpressionP
      * Blood has no destructuring parameters. The pattern is refused, but read as a [T.PARAM] so that
      * its names still resolve while the code is being rewritten.
      */
-    protected fun parseParameterPattern(fatArrow: Boolean) {
+    protected fun parseParameterPattern() {
         val m = mark()
         error("a parameter is a single name; destructure it with `let` in the body")
         parsePattern(matching = false, alternatives = false)
-        if (eat(T.COLON)) parseType(fatArrow)
+        if (eat(T.COLON)) parseType()
         m?.done(T.PARAM)
     }
 

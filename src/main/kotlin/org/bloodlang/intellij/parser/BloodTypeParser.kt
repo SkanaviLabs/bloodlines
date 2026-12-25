@@ -31,58 +31,53 @@ internal abstract class BloodTypeParser(b: PsiBuilder) : BloodTokenCursor(b) {
 
     protected fun atSpliceStart(i: Int = pos): Boolean = quoteDepth > 0 && kind(i) === T.DOLLAR
 
-    /**
-     * Parses one type. [fatArrow] admits the legacy `(A) => R` spelling of a closure type; a brace
-     * closure's parameter types do not, because their `=>` starts the body.
-     */
-    protected fun parseType(fatArrow: Boolean = true): Boolean = nested("type") {
-        val callable = isCallableTypeStart(fatArrow)
-        if (!parseTypeHead(fatArrow)) return@nested false
+    /** Parses one type. It ends before a `=>`, which starts the body of a brace closure. */
+    protected fun parseType(): Boolean = nested("type") {
+        val callable = isCallableTypeStart()
+        if (!parseTypeHead()) return@nested false
         if (!callable && at(T.ARROW)) {
             // `A -> B` is a closure type with one parameter.
             advance()
-            if (!parseType(fatArrow)) return@nested false
+            if (!parseType()) return@nested false
             typeShape = parseClosureTypeTail()
         }
         true
     }
 
     /** Whether the type at the cursor, after any `view`, brings its own `->`. */
-    private fun isCallableTypeStart(fatArrow: Boolean): Boolean {
+    private fun isCallableTypeStart(): Boolean {
         var i = pos
         while (isViewType(i)) i++
-        return isKeyword(i, "fn") || kind(i) === T.PIPE || kind(i) === T.PIPE_PIPE || isArrowAfterParens(i, fatArrow)
+        return isKeyword(i, "fn") || kind(i) === T.PIPE || kind(i) === T.PIPE_PIPE || isArrowAfterParens(i)
     }
 
-    private fun isArrowAfterParens(i: Int, fatArrow: Boolean): Boolean {
+    private fun isArrowAfterParens(i: Int): Boolean {
         if (kind(i) !== T.LPAREN) return false
         val close = closerOf(i)
-        if (close < 0) return false
-        val after = kind(close + 1)
-        return after === T.ARROW || fatArrow && after === T.FAT_ARROW
+        return close >= 0 && kind(close + 1) === T.ARROW
     }
 
-    private fun parseTypeHead(fatArrow: Boolean): Boolean {
+    private fun parseTypeHead(): Boolean {
         while (isViewType(pos)) advance()
         when {
-            isArrowAfterParens(pos, fatArrow) -> {
+            isArrowAfterParens(pos) -> {
                 advance()
                 if (!parseTypeInputs(T.RPAREN, ")")) return false
-                advance() // -> or =>
-                if (!parseType(fatArrow)) return false
+                advance() // ->
+                if (!parseType()) return false
                 typeShape = parseClosureTypeTail()
             }
             atKeyword("fn") -> {
                 advance()
                 if (!expect(T.LPAREN, "(") || !parseTypeInputs(T.RPAREN, ")")) return false
-                if (eat(T.ARROW) && !parseType(fatArrow)) return false
+                if (eat(T.ARROW) && !parseType()) return false
                 typeShape = TypeShape.OTHER
             }
             at(T.PIPE) || at(T.PIPE_PIPE) -> {
                 val hasInputs = at(T.PIPE)
                 advance()
                 if (hasInputs && !parseTypeInputs(T.PIPE, "|")) return false
-                if (eat(T.ARROW) && !parseType(fatArrow)) return false
+                if (eat(T.ARROW) && !parseType()) return false
                 typeShape = parseClosureTypeTail()
             }
             else -> return parseTypeAtom()

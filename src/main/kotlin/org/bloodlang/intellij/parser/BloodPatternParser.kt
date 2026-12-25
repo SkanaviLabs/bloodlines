@@ -156,20 +156,29 @@ internal abstract class BloodPatternParser(b: PsiBuilder) : BloodLookahead(b) {
 
     /**
      * Whether the brace at [open], after a pattern path in a header, holds the pattern's fields. The
-     * header's body starts at the next brace then.
+     * header's body starts at the next brace then. Before a brace on a new line, `{ a }` holds fields
+     * only on the line of its variant; `{}` is a body there, and the next brace a statement.
      */
     private fun patternFieldsFollow(open: Int): Boolean {
         val after = afterBraces(open)
         when (kind(after)) {
-            T.AMPAMP, T.PIPE_PIPE, T.LBRACE -> return true
+            T.AMPAMP, T.PIPE_PIPE -> return true
+            T.LBRACE -> return !newlineBefore(after) || when (braceShape(open)) {
+                BraceShape.FIELDS -> true
+                BraceShape.SHORTHAND -> !newlineBefore(open) && kind(open + 1) !== T.RBRACE
+                BraceShape.OTHER -> false
+            }
             null -> return false
-            else -> if (!directlyInIfPattern()) return false
+            else -> {}
         }
-        val tested = isContextual(after, "is")
         val alternative = kind(after) === T.PIPE
+        val inIf = directlyInIfPattern()
+        if (!inIf && !alternative) return false
+        val tested = inIf && isContextual(after, "is")
+        val readsLiterals = inIf && ifConditionReadsLiterals
         return when (braceShape(open)) {
-            BraceShape.FIELDS -> tested || alternative || ifConditionReadsLiterals
-            BraceShape.SHORTHAND -> ifConditionReadsLiterals && (tested || alternative && !isLinePrefix(after))
+            BraceShape.FIELDS -> tested || alternative || readsLiterals
+            BraceShape.SHORTHAND -> tested && readsLiterals || alternative && !isLinePrefix(after)
             BraceShape.OTHER -> false
         }
     }

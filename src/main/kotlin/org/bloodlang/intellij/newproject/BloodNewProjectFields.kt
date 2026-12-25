@@ -47,8 +47,11 @@ internal class BloodNewProjectFields(private val graph: PropertyGraph, projectNa
         packageName.dependsOn(projectName) { BloodPackageName.fromDirectory(projectName.get()) }
     }
 
-    fun packageNameProblem(): String? =
-        if (template.get().hasPackageName) BloodPackageName.problem(packageName.get()) else null
+    fun packageNameProblem(): String? {
+        val template = template.get()
+        if (!template.hasPackageName) return null
+        return BloodPackageName.problem(packageName.get(), program = template == BloodProjectTemplate.APPLICATION)
+    }
 
     /** Why nothing can be created now, or `null`. */
     fun toolchainProblem(): String? = when (val state = toolchain.get()) {

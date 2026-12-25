@@ -11,7 +11,7 @@ import java.nio.file.Path
 object BloodCommandLine {
 
     /**
-     * Without a terminal the launcher downloads a missing pinned version without asking.
+     * Without a terminal, launchers up to 0.0.22 download a missing pinned version without asking.
      * `BLOOD_TOOLCHAIN_AUTO=0` makes that an error: the user decides about downloads.
      */
     fun create(toolchain: BloodToolchain, workDirectory: Path, args: List<String>): GeneralCommandLine =

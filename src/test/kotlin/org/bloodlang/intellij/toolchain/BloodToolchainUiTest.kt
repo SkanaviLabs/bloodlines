@@ -51,48 +51,6 @@ class BloodToolchainUiTest : BloodToolchainTestCase() {
         assertEquals("0.0.22", require().version)
     }
 
-    fun testBloodshotBringsItsCompiler() {
-        val compiler = bloodshot("f3fc22cb0beab5bef698feaf274a7d472deb61af", "f3fc22cb0")
-        assertEquals("without any other", BloodToolchain(compiler, "0.0.23"), require())
-        fakeBlood(launcher, "0.0.22")
-        assertEquals("with an older one", BloodToolchain(compiler, "0.0.23"), require())
-        fakeBlood(launcher, "0.0.23")
-        assertEquals("installed", launcher, require().executable)
-    }
-
-    fun testBloodshotCompilerDoesNotHideABrokenConfiguredPath() {
-        bloodshot("f3fc22cb0beab5bef698feaf274a7d472deb61af", "f3fc22cb0")
-        service.configuredPath = "/no/blood"
-        assertEquals("The configured Blood executable does not work: /no/blood", requireFails().reason)
-    }
-
-    fun testCompilerOfAnotherBloodshotRevisionIsIgnored() {
-        fakeBlood(launcher, "0.0.22")
-        bloodshot("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "f3fc22cb0")
-        assertEquals("0.0.23", requireFails().missingVersion)
-    }
-
-    fun testCompilerInOtherProjectsIsIgnored() {
-        fakeBlood(launcher, "0.0.22")
-        bloodshot("f3fc22cb0beab5bef698feaf274a7d472deb61af", "f3fc22cb0")
-        Files.delete(home.resolve("app/scripts/bloodshot"))
-        assertEquals("0.0.23", requireFails().missingVersion)
-    }
-
-    fun testUntrustedBloodshotCompilerIsNotRun() {
-        fakeBlood(launcher, "0.0.22")
-        bloodshot("f3fc22cb0beab5bef698feaf274a7d472deb61af", "f3fc22cb0")
-        assertEquals("0.0.23", requireFails(trusted = false).missingVersion)
-    }
-
-    /** A checkout in `app` that pins 0.0.23, with a compiler as `bloodshot setup` installs it. */
-    private fun bloodshot(revision: String, installed: String): Path {
-        write(home.resolve("app/workspace.blood"), """Workspace { toolchain: "0.0.23", members: ["src"] }""")
-        write(home.resolve("app/scripts/bloodshot"), "")
-        write(home.resolve("app/scripts/BLOOD_SHA"), "$revision\n")
-        return fakeBlood(home.resolve("app/.toolchain/blood-0.0.23-$installed/bin/blood"), "0.0.23")
-    }
-
     fun testToolchainVariableOverridesPin() {
         fakeBlood(launcher, "0.0.22")
         write(home.resolve("app/package.blood"), """Package { toolchain: "0.0.21" }""")
@@ -183,13 +141,13 @@ class BloodToolchainUiTest : BloodToolchainTestCase() {
         return shown
     }
 
-    private fun require(trusted: Boolean = true): BloodToolchain {
+    private fun require(): BloodToolchain {
         val directory = Files.createDirectories(home.resolve("app"))
-        return background { BloodToolchainUi.requireToolchain(project, directory, trusted) }
+        return background { BloodToolchainUi.requireToolchain(project, directory) }
     }
 
-    private fun requireFails(trusted: Boolean = true): BloodToolchainException = try {
-        throw AssertionError("Found ${require(trusted)}")
+    private fun requireFails(): BloodToolchainException = try {
+        throw AssertionError("Found ${require()}")
     } catch (e: BloodToolchainException) {
         e
     }

@@ -28,6 +28,7 @@ import com.intellij.openapi.vfs.newvfs.events.VFileEvent
 import com.intellij.openapi.vfs.newvfs.events.VFileMoveEvent
 import com.intellij.openapi.vfs.newvfs.events.VFilePropertyChangeEvent
 import com.intellij.psi.PsiElement
+import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiManager
 import com.intellij.psi.PsiTreeChangeAdapter
 import com.intellij.psi.PsiTreeChangeEvent
@@ -38,6 +39,8 @@ import org.bloodlang.intellij.BloodFileType
 import org.bloodlang.intellij.index.BloodDeclarationDiagnostics
 import org.bloodlang.intellij.index.BloodDuplicateDeclarationHook
 import org.bloodlang.intellij.index.BloodIndexFileProvider
+import org.bloodlang.intellij.index.BloodPackageCopies
+import org.bloodlang.intellij.index.BloodPackages
 import org.bloodlang.intellij.index.BloodWorkspaceFileProvider
 import org.bloodlang.intellij.index.BloodWorkspaceFiles
 import org.bloodlang.intellij.index.DuplicateDeclarationAnnotation
@@ -108,9 +111,20 @@ class BloodProjectIndex(private val project: Project) : Disposable {
             BloodDeclarationDiagnostics.annotations(BloodDeclarationDiagnostics.findDuplicateGroups(byQualifiedName))
                 .associateBy { it.element }
         },
+        private val copies: Lazy<BloodPackageCopies> = lazy(LazyThreadSafetyMode.PUBLICATION) { BloodPackageCopies.find(files) },
     ) {
         /** All declarations in deterministic file/path order. */
         val declarations: List<BloodTopLevelDecl> get() = byFile.values.flatten()
+
+        /** The declarations of [qualifiedName] that code in [file] sees: a copy of a package does not compete with it. */
+        fun declarationsNamed(qualifiedName: String, file: PsiFile): List<BloodTopLevelDecl> =
+            visibleFrom(file, byQualifiedName[qualifiedName].orEmpty())
+
+        fun visibleFrom(file: PsiFile, declarations: List<BloodTopLevelDecl>): List<BloodTopLevelDecl> =
+            copies.value.visibleFrom(file, declarations) { it.file }
+
+        /** Whether [file] belongs to a copy of a package that the workspace lists. */
+        fun isInPackageCopy(file: PsiFile): Boolean = copies.value.isCopy(file)
 
         /** `impl` blocks by the last segment of their target path. */
         internal val implsByTargetName: Map<String, List<BloodImplRecord>> by lazy(LazyThreadSafetyMode.PUBLICATION) {
@@ -126,7 +140,7 @@ class BloodProjectIndex(private val project: Project) : Disposable {
             }!!
 
         /** A new snapshot for an edit that left every declaration in place. */
-        internal fun afterBodyEdit(): Snapshot = Snapshot(byQualifiedName, byName, byFile, source, files, duplicates)
+        internal fun afterBodyEdit(): Snapshot = Snapshot(byQualifiedName, byName, byFile, source, files, duplicates, copies)
 
         /** The duplicate diagnostic of a top-level declaration, if it conflicts with another one. */
         fun duplicateAnnotation(declaration: PsiElement): DuplicateDeclarationAnnotation? = duplicates.value[declaration]
@@ -517,6 +531,8 @@ class BloodProjectIndex(private val project: Project) : Disposable {
         } finally {
             // Keep what a cancelled build finished; the remaining files stay outdated.
             synchronized(lock) {
+                // Manifests decide which packages are copies.
+                if (rebuilt.keys.any { it.name in BloodPackages.MANIFESTS }) declarationsChanged = true
                 for ((file, contribution) in rebuilt) {
                     if (contributions[file]?.declaresSameAs(contribution) == true) continue
                     contributions[file] = contribution
@@ -748,7 +764,7 @@ class BloodProjectIndex(private val project: Project) : Disposable {
     /** Whether [path] can hold workspace sources: a Blood file or a directory in project content. */
     private fun isWorkspacePathLocked(path: String, isDirectory: Boolean): Boolean =
         (isDirectory || path.endsWith(".${BloodWorkspaceFiles.BLOOD_EXTENSION}", ignoreCase = true)) &&
-            contentRootPathsSnapshot.any { isUnderPath(path, it) && !BloodWorkspaceFiles.isSkippedPath(path, it) }
+            contentRootPathsSnapshot.any { isUnderPath(path, it) && !BloodWorkspaceFiles.isStorePath(path, it) }
 
     private fun isUnderPath(path: String, ancestor: String): Boolean =
         path == ancestor || path.startsWith("$ancestor/")

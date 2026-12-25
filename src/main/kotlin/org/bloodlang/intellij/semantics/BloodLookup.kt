@@ -36,7 +36,7 @@ internal object BloodLookup {
     ): List<BloodTopLevelDecl> {
         // The reference file's own model is always merged, so names resolve in a
         // file the project index does not cover.
-        val indexed = snapshot?.byQualifiedName?.get(qualified).orEmpty()
+        val indexed = snapshot?.declarationsNamed(qualified, model.file).orEmpty()
         val local = model.topLevelByQualifiedName[qualified].orEmpty()
         if (local.isEmpty()) return indexed
         if (indexed.isEmpty()) return local

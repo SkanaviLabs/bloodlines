@@ -3,7 +3,6 @@
 
 package org.bloodlang.intellij.toolchain
 
-import com.intellij.ide.trustedProjects.TrustedProjects
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.options.ShowSettingsUtil
 import com.intellij.openapi.project.Project
@@ -25,23 +24,17 @@ object BloodToolchainUi {
     }
 
     /**
-     * The launcher to run in [workDirectory]. A Bloodshot checkout brings its own, which is used when the version
-     * that it pins is not installed otherwise.
+     * The launcher to run in [workDirectory].
      *
      * @throws BloodToolchainException when there is none, or when it would refuse to start because the pinned
      * version is missing. The exception offers the fix, so callers only let it through.
      */
     @RequiresBackgroundThread
-    fun requireToolchain(
-        project: Project,
-        workDirectory: Path,
-        trusted: Boolean = TrustedProjects.isProjectTrusted(project),
-    ): BloodToolchain {
+    fun requireToolchain(project: Project, workDirectory: Path): BloodToolchain {
         val service = BloodToolchainService.getInstance()
         val toolchain = service.find()
         if (toolchain == null) {
             val configured = service.configuredPath
-            if (configured.isNullOrBlank()) bundledCompiler(service, workDirectory, trusted)?.let { return it }
             val reason = if (configured.isNullOrBlank()) {
                 "The Blood toolchain was not found."
             } else {
@@ -53,17 +46,8 @@ object BloodToolchainUi {
         if (service.environment.windows) return toolchain
         val wanted = wantedVersion(service, workDirectory) ?: return toolchain
         if (service.isVersionInstalled(toolchain, wanted.version)) return toolchain
-        bundledCompiler(service, workDirectory, trusted)?.let { return it }
         val source = wanted.manifest?.let { "pinned by $it" } ?: "set by BLOOD_TOOLCHAIN"
         throw BloodToolchainException(project, "Blood ${wanted.version} is not installed ($source).", toolchain, wanted.version)
-    }
-
-    /** The project supplies this executable, so it runs only when the user trusts the project. */
-    private fun bundledCompiler(service: BloodToolchainService, workDirectory: Path, trusted: Boolean): BloodToolchain? {
-        if (!trusted || service.environment.windows) return null
-        val version = wantedVersion(service, workDirectory)?.version ?: return null
-        val compiler = BloodshotCheckout.compiler(workDirectory, version) ?: return null
-        return service.at(compiler)?.takeIf { it.version == version }
     }
 
     private class Wanted(val version: String, val manifest: Path?)

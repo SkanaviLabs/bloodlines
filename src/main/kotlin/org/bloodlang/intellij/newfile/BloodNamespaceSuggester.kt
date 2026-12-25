@@ -10,6 +10,7 @@ import com.intellij.psi.PsiDirectory
 import com.intellij.psi.PsiManager
 import com.intellij.psi.tree.IElementType
 import org.bloodlang.intellij.BloodLexer
+import org.bloodlang.intellij.index.BloodManifest
 import org.bloodlang.intellij.index.BloodPackages
 import org.bloodlang.intellij.index.BloodWorkspaceFiles
 import org.bloodlang.intellij.BloodTypes as T
@@ -50,7 +51,7 @@ object BloodNamespaceSuggester {
         val counts = directory.children
             .filter {
                 BloodWorkspaceFiles.isBloodFile(it) &&
-                    it.name != BloodPackages.MANIFEST_NAME && it.name != BloodPackages.WORKSPACE_MANIFEST_NAME
+                    it.name !in BloodPackages.MANIFESTS
             }
             .mapNotNull { file -> textOf(project, file)?.let(::declaredNamespace) }
             .groupingBy { it }
@@ -81,30 +82,10 @@ object BloodNamespaceSuggester {
     /** `Package { name: "my-app" }` implies `my_app`, as `blood new` does. */
     private fun packageNamespace(project: Project, root: VirtualFile): String? {
         val text = root.findChild(BloodPackages.MANIFEST_NAME)?.let { textOf(project, it) } ?: return null
-        val name = manifestName(text) ?: return null
+        val name = BloodManifest.parse(text).name ?: return null
         val segments = name.replace('-', '_').split('.')
         if (!segments.all(SEGMENT::matches)) return null
         return segments.joinToString(".") { if (it in T.HARD_KEYWORDS) "r#$it" else it }
-    }
-
-    /** The `name` field of the package itself, not of a nested `Dep` or `Batch`. */
-    private fun manifestName(text: CharSequence): String? {
-        var depth = 0
-        val recent = ArrayDeque<Token>()
-        for (token in codeTokens(text)) {
-            when (token.type) {
-                T.LBRACE, T.LBRACKET, T.LPAREN -> depth++
-                T.RBRACE, T.RBRACKET, T.RPAREN -> depth--
-            }
-            if (depth == 1 && token.type === T.STRING_TEXT &&
-                recent.map { it.type } == listOf(T.IDENTIFIER, T.COLON, T.STRING_START) && recent.first().text == "name"
-            ) {
-                return token.text
-            }
-            recent.addLast(token)
-            if (recent.size > 3) recent.removeFirst()
-        }
-        return null
     }
 
     private class Token(val type: IElementType, val text: String)

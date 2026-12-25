@@ -44,7 +44,7 @@ private class BloodTypeNameReference(list: BloodTypeArgumentListImpl, private va
         val namespace = model.namespaceAt(offset)
         val snapshot = BloodProjectIndex.getInstance(file.project).snapshot()
         return listOf(if (namespace.isEmpty()) qualified else "$namespace.$qualified", qualified).distinct().firstNotNullOfOrNull { key ->
-            val candidates = (model.topLevelByQualifiedName[key].orEmpty() + snapshot?.byQualifiedName?.get(key).orEmpty())
+            val candidates = (model.topLevelByQualifiedName[key].orEmpty() + snapshot?.declarationsNamed(key, file).orEmpty())
                 .distinctBy { it.element }.filter { it.kind in T.TYPE_LIKE_KINDS }
             candidates.singleOrNull { it.file === file } ?: candidates.singleOrNull()
         }?.element

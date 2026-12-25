@@ -1,7 +1,9 @@
 name: Build
 
+# Branches are built through their pull request; a push to one would build the same commit a second time.
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions:

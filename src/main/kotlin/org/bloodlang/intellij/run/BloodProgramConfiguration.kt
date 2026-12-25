@@ -16,6 +16,7 @@ import com.intellij.util.PathUtil
 import com.intellij.util.execution.ParametersListUtil
 import java.nio.file.Files
 import java.nio.file.Path
+import org.bloodlang.intellij.index.BloodPackages
 
 class BloodProgramOptions : BloodRunOptions() {
     var runScript: Boolean by property(false)
@@ -84,7 +85,7 @@ class BloodProgramConfiguration(project: Project, factory: ConfigurationFactory,
     internal fun standaloneScript(): Path? {
         val path = script.takeIf { runScript }?.let { pathOrNull(it) } ?: return null
         val inPackage = generateSequence(path.parent) { it.parent }
-            .any { directory -> BloodRunTargets.MANIFESTS.any { Files.isRegularFile(directory.resolve(it)) } }
+            .any { directory -> BloodPackages.MANIFESTS.any { Files.isRegularFile(directory.resolve(it)) } }
         return path.takeUnless { inPackage }
     }
 

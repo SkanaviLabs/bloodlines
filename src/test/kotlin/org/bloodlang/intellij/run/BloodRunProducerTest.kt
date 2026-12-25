@@ -147,6 +147,16 @@ test "says \"hi\" \u{e9}${'$'}${'$'}\x41\n" { <caret>assert true }
         assertEquals("farm.main | /b/tools/farm | run farm.main", describe(at("b/tools/farm/a.blood", "namespace farm\nfn main() { <caret> }")).first())
     }
 
+    fun testTestsOfPackageCopiesComeLast() {
+        add("workspace.blood", "Workspace { members: [\"pkg/ui\"] }")
+        for (root in listOf("copy/ui", "pkg/ui")) {
+            manifest(root, "ui")
+            add("$root/a_tests.blood", "namespace ui\ntest \"x\" {}")
+        }
+        val paths = BloodRunTargets.testsByName(project).getValue("ui.x").map { it.containingFile.virtualFile.path }
+        assertEquals(listOf("/src/pkg/ui/a_tests.blood", "/src/copy/ui/a_tests.blood"), paths)
+    }
+
     fun testExistingConfigurationIsReused() {
         manifest("p")
         val manager = RunManager.getInstance(project)

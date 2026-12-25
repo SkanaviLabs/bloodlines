@@ -132,7 +132,7 @@ private class BloodCompletion(
         for (declaration in session.model.topLevel) {
             if (!declaration.element.textRange.contains(offset) || declaration.element.nameIdentifier !== leaf) action(declaration)
         }
-        for (declaration in session.snapshot?.declarations.orEmpty()) {
+        for (declaration in session.snapshot?.run { visibleFrom(originalFile, declarations) }.orEmpty()) {
             if (declaration.file !== originalFile && declaration.file !== file) action(declaration)
         }
     }

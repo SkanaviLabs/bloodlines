@@ -12,6 +12,7 @@ import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.IndexNotReadyException
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.PsiDocumentManager
 import com.intellij.testFramework.PlatformTestUtil
@@ -166,20 +167,66 @@ class BloodProjectIndexTest : BloodLightTestCase() {
         assertEquals(sources.sorted(), found.map { it.path })
     }
 
-    /** `bloodshot setup` leaves a copy of `pkg` next to the compiler. */
-    fun testPackagesOfAnInstalledToolchainAreNoDuplicates() {
-        for (root in listOf("pkg", ".toolchain/blood-0.0.23-f3fc22cb0/pkg")) {
-            myFixture.addFileToProject("$root/motion/package.blood", "Package { name: \"motion\" }\n")
-            addBlood("$root/motion/ease.blood", "namespace motion\npub fn ease(x: f32) -> f32 { x }\n")
+    /** A workspace that lists `pkg/motion`, with a second copy of that package in [copy]. */
+    private fun addCopiedPackage(copy: String, members: String = "\"pkg/*\", \"src\"") {
+        myFixture.addFileToProject("workspace.blood", "Workspace { members: [$members] }\n")
+        for (root in listOf("pkg/motion", copy)) {
+            myFixture.addFileToProject("$root/package.blood", "Package { name: \"motion\" }\n")
+            addBlood("$root/ease.blood", "namespace motion\npub struct Curve { k: f32 }\nimpl Curve { fn at(c: Curve) -> f32 { c.k } }\npub fn ease(x: f32) -> f32 { x }\n")
         }
         myFixture.addFileToProject("src/package.blood", "Package { name: \"film\" }\n")
-        val film = addBlood("src/film.blood", "namespace film\npub fn main() { let a = motion.ease(1.0) }\n")
-        val target = film.findReferenceAt(film.text.indexOf("ease("))?.resolve()
-        assertEquals("/src/pkg/motion/ease.blood", target?.containingFile?.virtualFile?.path)
-        val found = ReadAction.computeBlocking<List<VirtualFile>, RuntimeException> {
-            VfsWorkspaceFileProvider().collectBloodFiles(project)
+    }
+
+    private fun targetOf(file: BloodFile, name: String): String? =
+        file.findReferenceAt(file.text.lastIndexOf(name))?.resolve()?.containingFile?.virtualFile?.path
+
+    private val useOfMotion = "namespace film\npub fn main(c: motion.Curve) { let a = motion.ease(1.0); let b = c.at() }\n"
+
+    fun testCodeSeesTheListedPackageAndNotItsCopy() {
+        for (copy in listOf("vendor/motion", ".toolchain/blood-0.0.23/pkg/motion")) {
+            addCopiedPackage(copy)
+            val film = addBlood("src/film.blood", useOfMotion)
+            for (name in listOf("Curve", "ease", "at")) assertEquals("$copy: $name", "/src/pkg/motion/ease.blood", targetOf(film, name))
+            assertFalse(snapshot()!!.isInPackageCopy(film))
+            WriteCommandAction.runWriteCommandAction(project) {
+                for (path in listOf("workspace.blood", "pkg", "src", copy.substringBefore('/'))) myFixture.findFileInTempDir(path).delete(this)
+            }
         }
-        assertFalse(found.any { ".toolchain" in it.path })
+    }
+
+    fun testCodeInACopySeesTheCopies() {
+        addCopiedPackage("vendor/motion")
+        for (root in listOf("pkg/ui", "vendor/ui")) myFixture.addFileToProject("$root/package.blood", "Package { name: \"ui\" }\n")
+        val copy = addBlood("vendor/ui/a.blood", useOfMotion.replace("film", "ui"))
+        for (name in listOf("Curve", "ease", "at")) assertEquals(name, "/src/vendor/motion/ease.blood", targetOf(copy, name))
+        assertTrue(snapshot()!!.isInPackageCopy(copy))
+    }
+
+    /** Neither package is the workspace's own, so nothing tells which one is meant. */
+    fun testUnlistedPackagesOfOneNameStayAmbiguous() {
+        addCopiedPackage("vendor/motion", members = "\"src\"")
+        assertNull(targetOf(addBlood("src/film.blood", useOfMotion), "ease"))
+    }
+
+    fun testUnlistedPackageWithoutTwinIsVisible() {
+        addCopiedPackage("vendor/motion")
+        myFixture.addFileToProject("extra/package.blood", "Package { name: \"extra\" }\n")
+        addBlood("extra/e.blood", "namespace extra\npub fn more() {}\n")
+        val film = addBlood("src/film.blood", "namespace film\npub fn main() { extra.more() }\n")
+        assertEquals("/src/extra/e.blood", targetOf(film, "more"))
+    }
+
+    fun testEditedMembersDecideAgain() {
+        addCopiedPackage("vendor/motion", members = "\"src\"")
+        val film = addBlood("src/film.blood", useOfMotion)
+        assertNull(targetOf(film, "ease"))
+        val workspace = myFixture.findFileInTempDir("workspace.blood")
+        val document = FileDocumentManager.getInstance().getDocument(workspace)!!
+        WriteCommandAction.runWriteCommandAction(project) {
+            document.setText("Workspace { members: [\"src\", \"vendor/motion\"] }\n")
+            PsiDocumentManager.getInstance(project).commitDocument(document)
+        }
+        assertEquals("/src/vendor/motion/ease.blood", targetOf(film, "ease"))
     }
 
     private fun declared(name: String): Boolean = snapshot()!!.byName.containsKey(name)

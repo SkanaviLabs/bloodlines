@@ -107,7 +107,7 @@ internal class BloodMemberCandidates(
             declaration.ownerSegments.isNotEmpty() && declaration.qualifiedName == "$ownerName.${declaration.name}"
 
         val local = session.model.topLevel.filter(::matches)
-        val other = session.snapshot?.declarations.orEmpty().filter {
+        val other = session.snapshot?.run { visibleFrom(originalFile, declarations) }.orEmpty().filter {
             it.isPublic && it.file !== originalFile && it.file !== session.file && matches(it)
         }
         return (local + other).map { it.element }

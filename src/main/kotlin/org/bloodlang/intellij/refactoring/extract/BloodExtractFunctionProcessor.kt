@@ -528,7 +528,7 @@ private class FunctionExtraction(private val project: Project, private val file:
         fun isUsed(candidate: String): Boolean {
             val semantic = T.semanticName(candidate)
             if (owners.isEmpty() && expressions.model.resolveLocal(semantic, offset) != null) return true
-            val declarations = expressions.model.topLevel + snapshot?.byName?.get(semantic).orEmpty()
+            val declarations = expressions.model.topLevel + snapshot?.run { visibleFrom(file, byName[semantic].orEmpty()) }.orEmpty()
             return declarations.any { it.name == semantic && it.namespace == namespace && it.ownerSegments == owners }
         }
         if (requestedName != null) {

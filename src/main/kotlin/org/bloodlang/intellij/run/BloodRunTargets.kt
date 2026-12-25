@@ -18,7 +18,6 @@ import org.bloodlang.intellij.psi.BloodNamedElementImpl
 import org.bloodlang.intellij.resolve.BloodFileModel
 import org.bloodlang.intellij.resolve.BloodProjectIndex
 import org.bloodlang.intellij.semantics.BloodPsiNav
-import org.bloodlang.intellij.toolchain.BloodshotCheckout
 import org.bloodlang.intellij.BloodTypes as T
 
 /** What the `blood` command can run in a source file, and the names it knows these things by. */
@@ -36,7 +35,7 @@ internal object BloodRunTargets {
      * The main packages of Bloodshot are the exception: they look for their assets in the root of the checkout.
      */
     fun projectRoot(start: VirtualFile?): VirtualFile? =
-        generateSequence(start) { it.parent }.firstOrNull { directory -> MANIFESTS.any { directory.findChild(it) != null } }
+        generateSequence(start) { it.parent }.firstOrNull { directory -> BloodPackages.MANIFESTS.any { directory.findChild(it) != null } }
             ?.let { BloodshotCheckout.rootOfPackage(it) ?: it }
 
     fun fileOnDisk(file: PsiFile): VirtualFile? = file.originalFile.virtualFile?.takeIf { it !is LightVirtualFile }
@@ -52,7 +51,7 @@ internal object BloodRunTargets {
     fun program(function: PsiElement): Program? {
         if (function !is BloodNamedElementImpl || !isEntryPoint(function)) return null
         val file = function.containingFile as? BloodFile ?: return null
-        val virtualFile = fileOnDisk(file)?.takeIf { it.name !in MANIFESTS } ?: return null
+        val virtualFile = fileOnDisk(file)?.takeIf { it.name !in BloodPackages.MANIFESTS } ?: return null
         val namespace = BloodFileModel.get(file).namespaceAt(function.textRange.startOffset)
         // The compiler leaves test files out when it looks up an entry by name, and without a namespace there is no name.
         val byName = namespace.isNotEmpty() && !isTestFile(virtualFile.name) && projectRoot(virtualFile.parent) != null
@@ -116,7 +115,8 @@ internal object BloodRunTargets {
     /** All tests of the project by qualified name. Packages that do not know each other may use the same names. */
     fun testsByName(project: Project): Map<String, List<PsiElement>> =
         CachedValuesManager.getManager(project).getCachedValue(project) {
-            val files = BloodProjectIndex.getInstance(project).snapshot()?.files.orEmpty()
+            // The console opens the first of several tests, which should not be one in a copy of the package.
+            val files = BloodProjectIndex.getInstance(project).snapshot()?.run { files.sortedBy(::isInPackageCopy) }.orEmpty()
             val tests = files.filter { it.isValid }.flatMap(::tests)
                 .mapNotNull { test -> testName(test)?.let { it to test } }
                 .groupBy({ it.first }, { it.second })
@@ -191,6 +191,4 @@ internal object BloodRunTargets {
         }
         return result.toString()
     }
-
-    val MANIFESTS: List<String> = listOf(BloodPackages.MANIFEST_NAME, BloodPackages.WORKSPACE_MANIFEST_NAME)
 }

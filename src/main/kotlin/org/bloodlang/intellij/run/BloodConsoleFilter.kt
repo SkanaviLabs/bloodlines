@@ -12,6 +12,7 @@ import com.intellij.openapi.vfs.VirtualFile
 import java.nio.file.Files
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
+import org.bloodlang.intellij.index.BloodPackages
 
 /**
  * Links `main.blood:16:12` and `main.blood:16` in the output of `blood`.
@@ -29,7 +30,7 @@ class BloodConsoleFilter(
     private val roots: List<Path> by lazy {
         val start = workingDirectory.toAbsolutePath().normalize()
         val above = generateSequence(start.parent) { it.parent }
-            .filter { directory -> BloodRunTargets.MANIFESTS.any { Files.isRegularFile(directory.resolve(it)) } }
+            .filter { directory -> BloodPackages.MANIFESTS.any { Files.isRegularFile(directory.resolve(it)) } }
         listOf(start) + above
     }
 

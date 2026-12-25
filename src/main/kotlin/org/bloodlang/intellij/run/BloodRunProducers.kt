@@ -155,7 +155,7 @@ class BloodTestProducer : BloodRunProducer() {
         VfsUtilCore.visitChildrenRecursively(directory, object : VirtualFileVisitor<Unit>(NO_FOLLOW_SYMLINKS) {
             override fun visitFileEx(file: VirtualFile): Result {
                 if (file.isDirectory) return if (file.name.startsWith(".") && file != directory) SKIP_CHILDREN else CONTINUE
-                if (!BloodWorkspaceFiles.isBloodFile(file) || file.name in BloodRunTargets.MANIFESTS) return CONTINUE
+                if (!BloodWorkspaceFiles.isBloodFile(file) || file.name in BloodPackages.MANIFESTS) return CONTINUE
                 found = true
                 return skipTo(directory)
             }

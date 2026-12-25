@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- When a workspace holds a second copy of one of its packages, such as vendored sources or an installed toolchain, names
+  resolve to the package that `workspace.blood` lists in `members`, in completion and Go to Class/Symbol too. Code inside
+  a copy sees the copies. This replaces the rule of 1.1.2 that skipped every `.toolchain` directory.
+- A pinned Blood version comes only from the Blood toolchain itself, for Bloodshot as for every other project: a missing one
+  is reported with a link that installs it. The lookup in Bloodshot's `.toolchain` directory is gone.
+
 ## [1.1.2]
 
 ### Fixed

@@ -71,10 +71,6 @@ class BloodToolchainService : PersistentStateComponent<BloodToolchainService.Set
             .firstNotNullOfOrNull(::cached)
     }
 
-    /** The launcher at [path] if it works. */
-    @RequiresBackgroundThread
-    internal fun at(path: Path): BloodToolchain? = cached(path)
-
     /** Runs `--version`, whatever is cached. */
     @RequiresBackgroundThread
     fun validate(path: Path): BloodToolchain? {

@@ -55,6 +55,7 @@ abstract class BloodGotoContributorBase : ChooseByNameContributorEx, GotoClassCo
     ) {
         val snapshot = BloodProjectIndex.getInstance(project).snapshot() ?: return
         for (file in snapshot.files) {
+            if (snapshot.isInPackageCopy(file)) continue
             if (!scope.contains(file.virtualFile ?: continue)) continue
             val model = BloodFileModel.get(file)
             for (declaration in model.topLevel) {

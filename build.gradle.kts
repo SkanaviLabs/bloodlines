@@ -8,7 +8,7 @@ plugins {
 }
 
 group = "com.skanavi.bloodlines"
-version = "1.0.4"
+version = "1.1.0"
 
 /**
  * Optional path to an installed IntelliJ IDEA (2026.3+). Accepts either the
@@ -38,6 +38,8 @@ dependencies {
         } else {
             intellijIdea("2026.3.2")
         }
+        // The test results tree. Also a <depends> in plugin.xml.
+        bundledPlugin("com.intellij.platform.testRunner")
         testFramework(TestFrameworkType.Platform)
         zipSigner()
     }

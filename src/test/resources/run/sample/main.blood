@@ -1,0 +1,34 @@
+namespace shop
+
+pub fn price(n: u64) -> u64 { n * 2 }
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("hello\n")?
+}
+
+test "adds \"twice\" \u{e9} $$5" { assert price(2) == 4 }
+
+test "a.b c" { assert price(2) > 7 }
+
+test "wrong" {
+    dbg(price(3))
+    assert price(3) == 7
+}
+
+test "text" { assert "a\nb" == "a\nc" }
+
+test "ambiguous" { assert "a\" != \"b" == "c" }
+
+test "prints" {
+    provide { std.sys.Host } { std.sys.Stdio.write_out("captured\n")? }
+    dbg(price(4))
+    assert price(4) == 8
+}
+
+prop "doubles" (n: u64) { assert n == 1u64 }
+
+test "seeds" (seed: u64) { assert seed < 3 }
+
+test "crash" { assert at(9) == 1 }
+
+fn at(i: u64) -> u64 { let a: [u64; 3] = [1, 2, 3]; a[i] }

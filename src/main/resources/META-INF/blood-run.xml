@@ -1,0 +1,18 @@
+<!-- Blood run configurations. Included by plugin.xml. -->
+<idea-plugin>
+    <extensions defaultExtensionNs="com.intellij">
+        <configurationType implementation="org.bloodlang.intellij.run.BloodRunConfigurationType"/>
+
+        <!-- Before the platform's runner, which would look for the toolchain on the EDT. -->
+        <programRunner
+            implementation="org.bloodlang.intellij.run.BloodProgramRunner"
+            order="first"/>
+
+        <runConfigurationProducer implementation="org.bloodlang.intellij.run.BloodProgramProducer"/>
+        <runConfigurationProducer implementation="org.bloodlang.intellij.run.BloodTestProducer"/>
+
+        <runLineMarkerContributor
+            language="Blood"
+            implementationClass="org.bloodlang.intellij.run.BloodRunLineMarkerContributor"/>
+    </extensions>
+</idea-plugin>

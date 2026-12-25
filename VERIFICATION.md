@@ -1,32 +1,44 @@
 # Verification
 
-Date: 2026-12-24, for 1.0.4 and Blood 0.0.22, on uncommitted changes based on `0c7d9ed`.
-
-All commands ran with `LOCAL_IDE_PATH="$HOME/Applications/IntelliJ IDEA.app"` and succeeded.
+Date: 2026-12-24, for 1.1.0 and Blood 0.0.22, on uncommitted changes based on `f79fcad`, on macOS (Apple Silicon).
 
 ## Tests
 
-`./gradlew test`: **725 tests**, 0 failures, 0 errors. Four of them do nothing in this run; the next section covers them.
+`./gradlew test` with `BLOOD_COMPILER` set to Blood 0.0.22: **853 tests**, 0 failures, 0 errors, 0 skipped. With that
+variable the run includes the end-to-end tests of New Project and of the run configurations with the real compiler. Without
+it, as on GitHub, those do nothing.
 
-## Official Blood release
+## Tried in IntelliJ IDEA 2026.3.2
 
-`scripts/check-blood-release.sh` with Blood 0.0.22:
+In a sandbox IDE (`./gradlew runIde`) with the real toolchain:
 
-- 5,994 source files parsed, 0 with syntax errors.
-- 1,069 sources from Blood's parser tests given to the compiler and the plugin: they differ on 48, all listed in
-  `src/test/resources/blood-known-disagreements.txt`. For 2 of them the plugin reports an error in valid code (closures
-  in `match` guards); for 46 it does not report an error the compiler does.
-- The compiler agrees with every sample in `BloodParserGrammarTest`.
-- Keywords, operators and prelude names match.
+- New Project: application (with Git), library and workspace; the files are staged and `blood check` accepts the library and
+  the workspace. With a broken toolchain path the wizard says so and creates nothing.
+- Gutter icons on `main`, `test` and `prop`, and their state after a run.
+- Runs of saved configurations: a program, all tests, a test that does not exist, a package with a syntax error, `blood check`,
+  and a project that pins a version that is not installed. The last one is reported and nothing is downloaded. All six were
+  started together; only the results of the syntax error and of the pinned version were looked at.
+- The test tree with passed, failed and refused tests, expected and actual values, and Rerun Failed Tests.
+- A program started from its file, with its output and exit code in the console.
+- The settings page, with a broken path.
+
+This found one error that the tests had missed: the process was started on the event-dispatch thread. It is fixed, has a
+test, and did not come back in the IDE.
 
 ## Plugin Verifier
 
 `./gradlew buildPlugin verifyPluginProjectConfiguration verifyPluginStructure verifyPlugin`: **Compatible** with
-IU-263.9005.84 (IntelliJ IDEA 2026.3.2). Only the locally installed IDE was verified. The built plugin's description
-names Blood 0.0.22.
+IU-263.9005.84 (IntelliJ IDEA 2026.3.2), the only IDE verified. It reports one use of an experimental API,
+`UIWizardUtil.runAfterOpened`, in the New Project wizard.
+
+## Official Blood release
+
+`scripts/check-blood-release.sh` was last run for 1.0.4, with Blood 0.0.22. The lexer and parser have not changed since.
 
 ## Not verified
 
-- The changes were not tried by hand in an IDE.
-- Name resolution, type inference and completion of members have no comparison with the compiler.
+- By hand in the IDE: typing into the wizard, **Choose…**, the **Configure** and **Install** links of the error message, a real
+  installation of a missing version, the run configuration editors, Stop, New Module, and the error
+  color on the settings page.
+- PyCharm, GoLand and other smaller IDEs, and Windows.
 - `signPlugin` and `publishPlugin` were not run, and neither was the release workflow.

@@ -1,0 +1,11 @@
+namespace shop.r#type
+
+test r"raw $$ \n" { assert shop.price(1) == 2 }
+
+test "refused" { assert shop.price("x") == 2 }
+
+namespace shop.second
+
+fn main() -> u8 { 3 }
+
+test "endless" { while true { } }

@@ -480,7 +480,7 @@ internal class BloodDeclarationParser(b: PsiBuilder) : BloodControlFlowParser(b)
         parseParameterModifier()
         when {
             isParameterPattern() -> {
-                parseParameterPattern(fatArrow = true)
+                parseParameterPattern()
                 return true
             }
             atKeyword("_") -> {

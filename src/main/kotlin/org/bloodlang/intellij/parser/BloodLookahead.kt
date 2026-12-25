@@ -12,7 +12,7 @@ import org.bloodlang.intellij.BloodTypes as T
  * and whether a line-leading `|` starts a closure.
  *
  * Each answer follows the compiler's parser (`compiler/syntax/parse` of Blood
- * 0.0.22), because the same tokens have more than one plausible reading.
+ * 0.0.23), because the same tokens have more than one plausible reading.
  */
 internal abstract class BloodLookahead(b: PsiBuilder) : BloodTypeParser(b) {
 
@@ -61,7 +61,7 @@ internal abstract class BloodLookahead(b: PsiBuilder) : BloodTypeParser(b) {
                     if (kind(separator + 1) === T.FAT_ARROW) return ClosureHeader.BINDERS
                     i = separator + 1
                 }
-                T.ARROW -> return if (kind(skipType(separator + 1, fatArrow = false)) === T.FAT_ARROW) {
+                T.ARROW -> return if (kind(skipType(separator + 1)) === T.FAT_ARROW) {
                     ClosureHeader.MISSING_PARENTHESES
                 } else {
                     ClosureHeader.NONE
@@ -84,7 +84,7 @@ internal abstract class BloodLookahead(b: PsiBuilder) : BloodTypeParser(b) {
         }
         return when (kind(i + 1)) {
             T.FAT_ARROW -> ClosureHeader.MISSING_RETURN_TYPE
-            T.ARROW -> if (kind(skipType(i + 2, fatArrow = false)) === T.FAT_ARROW) {
+            T.ARROW -> if (kind(skipType(i + 2)) === T.FAT_ARROW) {
                 ClosureHeader.PARENTHESIZED
             } else {
                 ClosureHeader.NONE
@@ -101,7 +101,7 @@ internal abstract class BloodLookahead(b: PsiBuilder) : BloodTypeParser(b) {
         if (!isParameterName(i)) return NOWHERE
         val after = i + 1
         if (kind(after) !== T.COLON) return if (isAfterBinder(after, list)) after else NOWHERE
-        val end = skipType(after + 1, fatArrow = list == BinderList.PIPES)
+        val end = skipType(after + 1)
         if (end == NOWHERE) return NOWHERE
         val ends = when (list) {
             BinderList.UNPARENTHESIZED -> kind(end) === T.COMMA || kind(end) === T.FAT_ARROW
@@ -118,8 +118,8 @@ internal abstract class BloodLookahead(b: PsiBuilder) : BloodTypeParser(b) {
     }
 
     /** Index after the type at [start], or [NOWHERE] when no type can be read there. */
-    private fun skipType(start: Int, fatArrow: Boolean): Int = probe(start) {
-        if (parseType(fatArrow)) pos else NOWHERE
+    private fun skipType(start: Int): Int = probe(start) {
+        if (parseType()) pos else NOWHERE
     } ?: NOWHERE
 
     /** Whether the `|` at [open], first on its line, opens a closure instead of continuing with a bitwise or. */

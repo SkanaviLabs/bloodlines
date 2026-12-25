@@ -6,6 +6,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.1.1]
+
+### Added
+
+- Support for Blood 0.0.23. All 6,135 files of the official repository parse without errors.
+- `..base` after the labels of a call, as in `f(1, gap: 8, ..base)`.
+
+### Changed
+
+- The closure type `(T) => R`, which Blood 0.0.23 removed, is reported as an error. Write `(T) -> R`.
+- Braces after `is` in a condition follow the rules of Blood 0.0.23. `if w is .A { x } | .B { x } { .. }` tests
+  alternatives with fields, and after `if m is .Idle {}` a block on the next line is a statement of its own.
+- New Project suggests a lowercase package name, as `blood new` now does, and refuses the name of an application whose
+  last part does not start with a lowercase letter.
+
+### Fixed
+
+- Two comparisons with a closure inside a `match` guard were reported as errors.
+
 ## [1.1.0]
 
 ### Added

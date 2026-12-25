@@ -64,6 +64,15 @@ interpolated references.</li>
     ]]></description>
 
     <change-notes><![CDATA[
+<p><b>1.1.1</b></p>
+<ul>
+<li>Checked against Blood 0.0.23: all of its source files parse without errors.</li>
+<li>A call accepts <code>..base</code> after its labels: <code>f(1, gap: 8, ..base)</code>.</li>
+<li>Closure types are written <code>(T) -&gt; R</code>; the old <code>(T) =&gt; R</code> is reported, as Blood 0.0.23 does.</li>
+<li>Braces after <code>is</code> in a condition are read as Blood 0.0.23 reads them: alternatives such as
+<code>.A { x } | .B { x }</code>, and a block on the line after <code>if m is .Idle {}</code>.</li>
+<li>New Project suggests lowercase package names and refuses application names that Blood 0.0.23 refuses.</li>
+</ul>
 <p><b>1.1.0</b></p>
 <ul>
 <li>New Project creates Blood applications, libraries and workspaces.</li>

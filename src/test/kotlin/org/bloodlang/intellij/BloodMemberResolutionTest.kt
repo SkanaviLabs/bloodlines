@@ -1117,6 +1117,22 @@ class BloodMemberResolutionTest : BloodLightTestCase() {
         assertFieldAt(offsetOf("${'$'}{p.x}") + "${'$'}{p.".length, "x", offsetOf("x: u64"))
     }
 
+    fun testUpdateAfterNamedArgumentsKeepsLabelsAndBaseResolved() {
+        val file = configure(
+            """
+            struct PaintOptions { gap: u64 = 0, pad: u64 = 0 }
+            fn paint(width: u64, options: PaintOptions) -> u64 { 0 }
+            fn f(base: PaintOptions) -> u64 { paint(1, gap: 2, ..base) }
+            """.trimIndent(),
+        )
+        assertNoErrors(file)
+        val label = myFixture.file.findReferenceAt(offsetOf("gap: 2"))?.resolve()
+        assertMemberNameLeafOrNamed(label!!, "gap", offsetOf("gap: u64"), T.FIELD_DECL)
+        val target = resolveAt(offsetOf("..base") + "..".length)
+        assertEquals("base", (target as BloodNamedElementImpl).name)
+        assertEquals(T.PARAM, target.kind)
+    }
+
     fun testNamedArgumentLeadingDotResolution() {
         configure(
             """

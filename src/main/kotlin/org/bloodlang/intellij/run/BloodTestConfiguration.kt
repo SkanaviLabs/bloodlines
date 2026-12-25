@@ -112,7 +112,7 @@ class BloodTestConfiguration(project: Project, factory: ConfigurationFactory, na
         BloodTestState(environment, this, arguments())
 
     private companion object {
-        /** The command refuses `--show-output` together with these (checked with Blood 0.0.22), or already has it. */
+        /** The command refuses `--show-output` together with these (checked with Blood 0.0.23), or already has it. */
         val WITHOUT_CAPTURED_OUTPUT: Set<String> = setOf(
             "--show-output", "--seed", "--seeds", "--fuzz", "--replay", "--trace", "--engine", "--list", "--last", "--failed",
         )

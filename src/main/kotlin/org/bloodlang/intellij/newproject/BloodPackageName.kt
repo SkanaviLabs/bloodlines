@@ -18,10 +18,11 @@ internal object BloodPackageName {
     private val RESERVED_ROOTS = setOf("blood", "std")
 
     /** The name that `blood new` gives a package without `--name`. The result may still be invalid. */
-    fun fromDirectory(directoryName: String): String = directoryName.trim().replace('-', '_')
+    fun fromDirectory(directoryName: String): String =
+        directoryName.trim().replace('-', '_').map { if (it in 'A'..'Z') it.lowercaseChar() else it }.joinToString("")
 
-    /** Why `blood new` would refuse [name], or `null` when it is valid. */
-    fun problem(name: String): String? {
+    /** Why `blood new` would refuse [name], or `null` when it is valid. A [program] has stricter rules than a library. */
+    fun problem(name: String, program: Boolean): String? {
         if (name.isEmpty()) return "Enter a package name"
         if (name.length > MAX_LENGTH) return "A package name has at most $MAX_LENGTH characters"
         if (!name.all { it.isAsciiLetter() || it in '0'..'9' || it == '_' || it == '.' }) {
@@ -33,6 +34,8 @@ internal object BloodPackageName {
             ?.let { return "'$it' must start with a letter or '_'" }
         parts.firstOrNull(::isReserved)?.let { return "'$it' is reserved in Blood" }
         if (parts.first() in RESERVED_ROOTS) return "'${parts.first()}' is a reserved root namespace"
+        // The compiler starts no `main` in a namespace that looks like a type or is private.
+        if (program && parts.last().first() !in 'a'..'z') return "'${parts.last()}' must start with a lowercase letter in an application"
         return null
     }
 

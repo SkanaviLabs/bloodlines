@@ -38,21 +38,27 @@ class BloodRealToolchainNewProjectTest : BloodNewProjectTestCase() {
 
     fun testNamesAgreeWithTheCli() {
         val blood = blood ?: return
-        for (name in BloodPackageNameTest.VALID) assertNull(name, refusal(blood, name))
-        for (name in BloodPackageNameTest.INVALID) assertNotNull(name, refusal(blood, name))
+        for (name in BloodPackageNameTest.VALID) {
+            assertNull(name, refusal(blood, name, "--lib"))
+            assertEquals(name, name in BloodPackageNameTest.LIBRARY_ONLY, refusal(blood, name) != null)
+        }
+        for (name in BloodPackageNameTest.INVALID) {
+            assertNotNull(name, refusal(blood, name, "--lib"))
+            assertNotNull(name, refusal(blood, name))
+        }
     }
 
     fun testNormalisationAgreesWithTheCli() {
         val blood = blood ?: return
         for ((directory, name) in BloodPackageNameTest.NORMALISED) {
-            val output = run(blood, root, "new", "./$directory", "--json")
+            val output = run(blood, root, "new", "./$directory", "--lib", "--json")
             assertNull(BloodProjectGenerator.failure(output))
             assertTrue(output.stdout, output.stdout.contains("\"name\":\"$name\""))
         }
     }
 
-    private fun refusal(blood: BloodToolchain, name: String): String? {
-        val output = run(blood, root, "new", "names", "--name=$name", "--json")
+    private fun refusal(blood: BloodToolchain, name: String, vararg options: String): String? {
+        val output = run(blood, root, "new", "names", "--name=$name", *options, "--json")
         NioFiles.deleteRecursively(root.resolve("names"))
         return BloodProjectGenerator.failure(output)
     }

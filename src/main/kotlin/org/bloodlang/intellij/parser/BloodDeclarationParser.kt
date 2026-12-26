@@ -549,7 +549,7 @@ internal class BloodDeclarationParser(b: PsiBuilder) : BloodControlFlowParser(b)
     private fun parseBounds(): Boolean {
         do {
             eat(T.QUESTION)
-            if (!atName()) {
+            if (!isTypeName(pos)) {
                 error("expected a trait bound")
                 return false
             }

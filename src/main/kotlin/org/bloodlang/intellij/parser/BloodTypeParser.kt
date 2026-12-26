@@ -26,22 +26,41 @@ internal abstract class BloodTypeParser(b: PsiBuilder) : BloodTokenCursor(b) {
 
     private var plainTypeNames: Boolean = false
 
+    /** Whether the tokens before the cursor leave no other reading than a type: `view T`, `fn(T)`, `A -> T`. */
+    private var onlyType: Boolean = false
+
+    /** Whether a `dyn is` was read where it could also test a value named `dyn`. */
+    protected var sawDynTest: Boolean = false
+
     /** Parses the operand of a `$` splice: a name or a parenthesized expression. */
     protected abstract fun parseSpliceOperand(): Boolean
 
     protected fun atSpliceStart(i: Int = pos): Boolean = quoteDepth > 0 && kind(i) === T.DOLLAR
 
     /** Parses one type. It ends before a `=>`, which starts the body of a brace closure. */
-    protected fun parseType(): Boolean = nested("type") {
-        val callable = isCallableTypeStart()
-        if (!parseTypeHead()) return@nested false
-        if (!callable && at(T.ARROW)) {
-            // `A -> B` is a closure type with one parameter.
-            advance()
-            if (!parseType()) return@nested false
-            typeShape = parseClosureTypeTail()
+    protected fun parseType(): Boolean {
+        val outer = onlyType
+        try {
+            return nested("type") {
+                val callable = isCallableTypeStart()
+                if (!parseTypeHead()) return@nested false
+                if (!callable && at(T.ARROW)) {
+                    // `A -> B` is a closure type with one parameter.
+                    if (!parseTypeResult()) return@nested false
+                    typeShape = parseClosureTypeTail()
+                }
+                true
+            }
+        } finally {
+            onlyType = outer
         }
-        true
+    }
+
+    /** `-> R` */
+    private fun parseTypeResult(): Boolean {
+        advance() // ->
+        onlyType = true
+        return parseType()
     }
 
     /** Whether the type at the cursor, after any `view`, brings its own `->`. */
@@ -58,26 +77,29 @@ internal abstract class BloodTypeParser(b: PsiBuilder) : BloodTokenCursor(b) {
     }
 
     private fun parseTypeHead(): Boolean {
-        while (isViewType(pos)) advance()
+        while (isViewType(pos)) {
+            if (!isAfterViewValue(pos + 1)) onlyType = true
+            advance()
+        }
         when {
             isArrowAfterParens(pos) -> {
                 advance()
                 if (!parseTypeInputs(T.RPAREN, ")")) return false
-                advance() // ->
-                if (!parseType()) return false
+                if (!parseTypeResult()) return false
                 typeShape = parseClosureTypeTail()
             }
             atKeyword("fn") -> {
                 advance()
+                onlyType = true
                 if (!expect(T.LPAREN, "(") || !parseTypeInputs(T.RPAREN, ")")) return false
-                if (eat(T.ARROW) && !parseType()) return false
+                if (at(T.ARROW) && !parseTypeResult()) return false
                 typeShape = TypeShape.OTHER
             }
             at(T.PIPE) || at(T.PIPE_PIPE) -> {
                 val hasInputs = at(T.PIPE)
                 advance()
                 if (hasInputs && !parseTypeInputs(T.PIPE, "|")) return false
-                if (eat(T.ARROW) && !parseType()) return false
+                if (at(T.ARROW) && !parseTypeResult()) return false
                 typeShape = parseClosureTypeTail()
             }
             else -> return parseTypeAtom()
@@ -89,10 +111,16 @@ internal abstract class BloodTypeParser(b: PsiBuilder) : BloodTokenCursor(b) {
      * Whether `view` at [i] makes a view type rather than naming a type: only right before a type on
      * the same line.
      */
-    private fun isViewType(i: Int): Boolean {
+    protected fun isViewType(i: Int): Boolean {
         if (!isKeyword(i, "view") || newlineBefore(i + 1)) return false
         if (kind(i + 1) === T.IDENTIFIER && word(i + 1) in WORDS_AFTER_VIEW_NAME) return false
         return isTypeStart(i + 1)
+    }
+
+    /** Whether the token at [i] could also go on with a value named `view`: `view(x)`, `view[0]`, `view | x`. */
+    protected fun isAfterViewValue(i: Int): Boolean = when (kind(i)) {
+        T.LPAREN, T.LBRACKET, T.PIPE, T.PIPE_PIPE -> true
+        else -> false
     }
 
     /** Whether the token at [i] can begin a type. */
@@ -157,15 +185,16 @@ internal abstract class BloodTypeParser(b: PsiBuilder) : BloodTokenCursor(b) {
             }
             atContextual("dyn") -> {
                 wrapContextual()
-                if (!atName() && !atKeyword("Self") || atContextual("dyn") || atContextual("buf")) {
+                if (!isTypeName(pos) && !atKeyword("Self")) {
                     error("`dyn` names a trait, as in `dyn Shape`")
                     return false
                 }
+                if (!onlyType && atContextual("is")) sawDynTest = true
                 if (!parseTypeAtom()) return false
                 typeShape = TypeShape.OTHER
             }
             atContextual("simd") && kind(pos + 1) === T.LT -> return parseSimdType()
-            atContextual("buf") -> {
+            atContextual("buf") && kind(pos + 1) === T.LT -> {
                 wrapContextual()
                 if (!expect(T.LT, "<") || !parseType() || !expect(T.GT, ">")) return false
                 typeShape = TypeShape.OTHER

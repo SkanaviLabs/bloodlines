@@ -156,6 +156,38 @@ class BloodParserGrammarTest : BloodLightTestCase() {
         }
     }
 
+    fun testNamesBetweenAlternativesOfALetAreVariants() {
+        assertNoErrors(configure("fn f(x: O) -> u64 { let None | Some(_) = x else { return 0 }\n let .Got(n) | .Kept(n) = x\n n }"))
+        assertEquals(listOf("n", "n"), nodes(T.BINDER).map { it.text })
+        assertTrue(references().map { it.text }.containsAll(listOf("None", "Some")))
+    }
+
+    fun testTryAndProvideWithoutAnOperandNameValues() {
+        val code = "fn f(try: u64, provide: bool) -> u64 { if provide { try + 1 } else { g(try) } }"
+        assertNoErrors(configure(code))
+        assertTrue(nodes(T.TRY_EXPR).isEmpty() && nodes(T.PROVIDE_EXPR).isEmpty())
+        for (use in listOf("provide {", "try + 1", "try) }")) {
+            val target = resolveAt(code.indexOf(use))
+            assertEquals("Target of `$use`", T.PARAM, target?.node?.elementType)
+        }
+        assertNoErrors(configure("fn f() -> u64 { if provide { L } { ok() } { 1 } else { 2 } }"))
+        assertEquals("provide { L } { ok() }", nodes(T.PROVIDE_EXPR).single().text)
+    }
+
+    fun testLineLeadingCallOfIsEndsTheStatementBeforeIt() {
+        assertNoErrors(configure("fn f(a: u64) {\n let b = a + 1\n is(b, 2)\n}"))
+        assertTrue(nodes(T.IS_EXPR).isEmpty())
+        assertEquals("is(b, 2)", nodes(T.CALL_EXPR).single().text)
+        assertNoErrors(configure("fn f(a: P) -> bool {\n a\n  is (1, 2)\n}"))
+        assertEquals(1, nodes(T.IS_EXPR).size)
+    }
+
+    fun testContextualWordsTagStrings() {
+        assertNoErrors(configure("fn f() { g(from\"a\", sql.where\"b\", view\"c\") }"))
+        assertEquals(listOf("from\"a\"", "sql.where\"b\"", "view\"c\""), nodes(T.TAGGED_STRING_EXPR).map { it.text })
+        assertErrors(configure("fn f() { g(view \"c\") }"), "`view` is not a call-argument modifier")
+    }
+
     fun testDeepNestingIsBoundedInTypesAndPatterns() {
         val deep = 10_000
         for (code in listOf(
@@ -369,6 +401,135 @@ class BloodParserGrammarTest : BloodLightTestCase() {
           |y: u64| y
         }
         """,
+        """
+        fn f(try: u64, provide: u64) -> u64 { try + provide * 2 }
+        fn g(try: bool, provide: bool) -> u64 {
+          if try
+          { 1 }
+          if provide { 2 } else { match provide { true => 3, false => 4 } }
+        }
+        """,
+        """
+        fn f(mut try: u64, mut fail: u64, mut assert: u64) {
+          try = 1
+          try += 1
+          fail -= 1
+          fail |= 1
+          assert -= 1
+        }
+        """,
+        """
+        fn f(try: Option<u64>) -> u64 { let .Some(v) = try else { return 0 }
+          match v { _ if try is .None => 1, _ => v } }
+        fn g(try: Result<u64, u64>) -> u64 { let _ = try?
+          0 }
+        fn h(try: bool, ok: bool) -> bool requires try requires ok { try || ok }
+        fn i(xs: Vec<u64>, try: u64) { for x in try..=xs[try] {}
+          k(try, [try]) }
+        """,
+        """
+        fn f() { let a = try g()
+          let b = try || -> u64 1
+          let c = try .Some(1)
+          let d = try { g()? } catch { _ => 1 }
+          fail || -> u64 1 }
+        """,
+        """
+        fn f() -> u64 { if provide { L } { ok() } { 1 } else { 2 } }
+        fn g() -> u64 { match provide { L } { ok() } { .A => 1, _ => 2 } }
+        fn h() -> bool { if provide { L } { xs.any { x => x > 0 } } != true { true } else { false } }
+        """,
+        """
+        fn f(provide: bool) { if provide { a() }
+          { b() } }
+        fn g(provide: u64) -> u64 { match match provide { x if x < 1 => 1, _ => 2 } { 1 => 3, _ => 4 } }
+        """,
+        """
+        fn f() { quote { if provide { L } { ..${D}stmts; ok } { 1 } } }
+        fn g() { quote { if match provide { ..${D}arms } { 1 } else { 0 } } }
+        """,
+        """
+        fn port(text: str) -> u64 {
+          parse_u64(text) ??
+            parse_u64("1") ?? // the default
+            8080
+        }
+        """,
+        """
+        fn f(a: Vec<u64>) {
+          let n = a.len() + 2
+          is(n, 3)
+          if P { x: 1 } is .None {}
+          is(1, 2)
+        }
+        fn g(x: (u64, u64)) -> bool {
+          x
+            is (1, 2)
+        }
+        """,
+        """
+        fn f(x: O) -> u64 { let None | Some(_) = x else { return 0 }
+          let A | B: E = x else { return 0 }
+          let A
+            | B = x
+          1 }
+        """,
+        """
+        fn f(s: S) { let default.S { x } = s
+          let scope { y } = s
+          let type.A(z) = s else { return }
+          let view.S { v } = s
+          let buf.S { b } = s
+          let default: u64 = 1
+          let view = s }
+        """,
+        """
+        fn f(a: dyn default.T, b: dyn view, c: dyn buf.T, d: dyn simd.T, e: dyn scope) {}
+        fn g() { h<dyn type.T>(0)
+          h<dyn view.T>(0)
+          h<view dyn is.T>(0)
+          h<fn(dyn is.T) -> u64>(0) }
+        """,
+        """
+        fn f(a: buf.S, b: buf, c: buf.S<u8>, d: buf<u8>) -> buf { h<buf>(a)
+          h<buf.S<u8>>(b)
+          h<buf<u8>>(d) }
+        """,
+        """
+        fn f<T: buf.T + simd.U, U: scope.T, V: ?buf.Discard, W: view.T>(x: T) {}
+        """,
+        """
+        fn f(a: u64, x: u64, b: u64, dyn: O) -> bool { g(a < x, dyn is .None, b > (x + 1)) }
+        """,
+        """
+        fn f(t: ((u64, u64), u64)) -> u64 { let a = t. 0.0
+          let b = t. // outer
+            0.0
+          let c = t.
+            // first
+            0.1
+          a + b + c + t.0.1 }
+        """,
+        """
+        fn f(id: u64) { let a = from"users"
+          let b = sql.where"id = ${D}id"
+          let c = view"v"
+          let d = sql.if"k"
+          let e = buf"b"
+          prop"p"
+          g(view"v", view"w".len()) }
+        """,
+        """
+        priv struct r#Self.Payload { pub n: u8 }
+        """,
+        """
+        struct S {
+          /// before
+          @align(16)
+          /// after
+          pub a: u64
+        }
+        """,
         )
 
         val REFUSED = listOf(
@@ -518,6 +679,64 @@ class BloodParserGrammarTest : BloodLightTestCase() {
           if m is .Idle {}
           { 1 } else { 0 }
         }
+        """,
+        """
+        fn f() -> u64 { a ??
+        }
+        """,
+        """
+        fn f() { g(a ??, b) }
+        """,
+        """
+        fn f() { provide { L } }
+        """,
+        """
+        fn f() { [try
+          { 1 }] }
+        """,
+        """
+        fn f() { try
+          || -> u64 1 }
+        """,
+        """
+        fn f() { quote { provide { L } { ..${D}stmts } } }
+        """,
+        """
+        fn f(x: dyn simd<u8, 4>) {}
+        """,
+        """
+        fn f(x: dyn buf<u8>) {}
+        """,
+        """
+        fn f(x: dyn dyn T) {}
+        """,
+        """
+        fn f(x: dyn String) {}
+        """,
+        """
+        fn f<T: dyn Shape>(x: T) {}
+        """,
+        """
+        fn f<T: buf<u8>>(x: T) {}
+        """,
+        """
+        fn f(e: E) -> u64 { let A | = e else { return 0 }
+         1 }
+        """,
+        """
+        pub struct Self { pub x: u64 }
+        """,
+        """
+        type Self = u64 where self > 0
+        """,
+        """
+        fn f() { let x = view "v" }
+        """,
+        """
+        fn f() { g(view "v") }
+        """,
+        """
+        struct S { x: mut u64 }
         """,
         )
     }

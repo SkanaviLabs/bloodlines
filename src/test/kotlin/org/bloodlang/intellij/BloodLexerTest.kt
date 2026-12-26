@@ -592,6 +592,18 @@ class BloodLexerTest {
     }
 
     @Test
+    fun testTupleIndexesAfterADotAcrossBlanksAndComments() {
+        val split = listOf("t", ".", "0", ".", "1")
+        for (gap in listOf(" ", "\t", "\n    ", " // outer\n", "\n// one\n\n  // two. // three\n")) {
+            val code = "t.${gap}0.1"
+            assertEquals(code, split, significant(code).map { it.first }.filterNot { it.startsWith("//") })
+            assertRestartAtEveryToken(code)
+        }
+        for (code in listOf("0.. 1.5", "t. 0\n1.5", "t.\n/// doc\n1.5", "a // b.\n1.5")) {
+            assertEquals(code, "1.5" to T.FLOAT, significant(code).last())
+        }
+    }
+
     fun testEllipsisAndMemberDotNumberIndexes() {
         assertEquals(listOf("..." to T.ELLIPSIS), significant("..."))
         assertEquals(listOf(".." to T.DOTDOT), significant(".."))

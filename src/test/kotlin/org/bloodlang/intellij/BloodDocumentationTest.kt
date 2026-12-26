@@ -38,6 +38,13 @@ class BloodDocumentationTest : BloodLightTestCase() {
         assertFalse(html, "///" in html)
     }
 
+    fun testDocLinesBetweenAttributesOfAField() {
+        code("struct S {\n    /// First.\n    @align(16)\n    /// Second.\n    pub a: u64\n}\nfn f(s: S) -> u64 { s.a }")
+        val html = doc("|a }")
+        assertContains(html, "First.")
+        assertContains(html, "Second.")
+    }
+
     /** Names in a signature have the colours they have in the editor. */
     fun testSignatureColoursNamesByRole() {
         code("struct Line { qty: u64 }\nfn add(a: Line, b: Line) -> Line { a }")

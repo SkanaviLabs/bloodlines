@@ -52,6 +52,7 @@ internal abstract class BloodControlFlowParser(b: PsiBuilder) : BloodExpressionP
                     advance()
                     parseSpliceOperand()
                     open = false
+                    if (at(T.RBRACE) && !newlineBefore()) error("expected a newline or ';'")
                 }
                 else -> {
                     refuseDroppedMinus(previous)
@@ -142,9 +143,12 @@ internal abstract class BloodControlFlowParser(b: PsiBuilder) : BloodExpressionP
     private fun isLetPattern(): Boolean = when (kind(pos)) {
         T.DOT, T.LPAREN, T.LBRACKET, T.INTEGER, T.FLOAT, T.CHAR, T.STRING_START, T.RAW_STRING -> true
         T.MINUS -> kind(pos + 1) === T.INTEGER || kind(pos + 1) === T.FLOAT
-        T.KEYWORD -> atKeyword("_") || atKeyword("true") || atKeyword("false") || atKeyword("Self") && opensPattern(pos + 1)
-        else -> (isPlainWord(pos) || atContextual("prop")) && opensPattern(pos + 1)
+        T.KEYWORD -> atKeyword("_") || atKeyword("true") || atKeyword("false") ||
+            (atKeyword("Self") || atKeyword("view")) && opensLetPattern(pos + 1)
+        else -> atName() && opensLetPattern(pos + 1)
     }
+
+    private fun opensLetPattern(i: Int): Boolean = opensPattern(i) || kind(i) === T.PIPE
 
     private fun opensPattern(i: Int): Boolean = kind(i) === T.DOT || kind(i) === T.LBRACE || kind(i) === T.LPAREN
 
@@ -271,9 +275,9 @@ internal abstract class BloodControlFlowParser(b: PsiBuilder) : BloodExpressionP
         if (!isExpressionHead(pos)) return false
         val after = kind(pos + 1)
         return when (word) {
-            "try", "provide" -> true
+            "provide" -> after === T.LBRACE && (literals || isProvideBeforeBody())
             "assert" -> assertTakesOperand()
-            "fail" -> !failIsName()
+            "fail", "try" -> !headIsName()
             "quote" -> after === T.LBRACE && (literals || isHeadBeforeIs())
             "with_timeout" -> quoteDepth == 0 && after === T.LPAREN && (literals || isHeadBeforeIs())
             "scope" -> quoteDepth == 0 && (after === T.LBRACE || after === T.LPAREN) && (literals || isHeadBeforeIs())
@@ -290,11 +294,38 @@ internal abstract class BloodControlFlowParser(b: PsiBuilder) : BloodExpressionP
         else -> false
     }
 
-    /** Whether nothing that `fail` could throw follows it, so that it names a value. */
-    private fun failIsName(): Boolean {
+    /** Whether nothing that the `fail` or `try` at the cursor could take follows it, so that it names a value. */
+    private fun headIsName(): Boolean {
         val after = pos + 1
-        return newlineBefore(after) || isEnd(after) || kind(after) in TOKENS_AFTER_FAIL_NAME ||
-            kind(after) === T.DOT && touchesNext(pos) || isContextual(after, "is")
+        if (newlineBefore(after) || isEnd(after) || kind(after) in TOKENS_AFTER_HEAD_NAME) return true
+        return when (kind(after)) {
+            T.DOT -> touchesNext(pos)
+            T.QUESTION -> touchesNext(pos) && (kind(after + 1) !== T.INTEGER || newlineBefore(after + 1))
+            T.PIPE_PIPE -> kind(after + 1) !== T.ARROW // `|| -> R body` is a closure
+            T.PIPE -> kind(after + 1) === T.EQ && touchesNext(after)
+            T.KEYWORD -> word(after) == "else" || word(after) == "requires" || word(after) == "ensures"
+            else -> isContextual(after, "is")
+        }
+    }
+
+    /**
+     * Whether the `provide` at the cursor of a header has layers and a body of its own before the
+     * header's body or arms: `if provide { L } { ok } { .. }`, but not `if provide { .. }`.
+     */
+    private fun isProvideBeforeBody(): Boolean {
+        val layers = pos + 1
+        val body = afterBraces(layers)
+        if (kind(body) !== T.LBRACE || newlineBefore(body) || body == layers + 2) return false
+        if (startsWithSplice(layers) || holdsArrow(layers) || holdsArrow(body)) return false
+        return !startsWithSplice(body) || !isSplicedArmList(body + 2)
+    }
+
+    private fun startsWithSplice(open: Int): Boolean = kind(open + 1) === T.DOTDOT && atSpliceStart(open + 2)
+
+    /** Whether the splice at [dollar] ends as only a list of arms may: statements need a `;` or a line break after it. */
+    private fun isSplicedArmList(dollar: Int): Boolean {
+        val after = if (kind(dollar + 1) === T.LPAREN) closerOf(dollar + 1) + 1 else dollar + 2
+        return kind(after) === T.COMMA || kind(after) !== T.SEMICOLON && !newlineBefore(after)
     }
 
     /**
@@ -687,9 +718,9 @@ internal abstract class BloodControlFlowParser(b: PsiBuilder) : BloodExpressionP
 
         val KEYWORDS_AFTER_ASSERT = setOf("view", "self", "Self", "true", "false", "if", "match", "loop", "region")
 
-        val TOKENS_AFTER_FAIL_NAME = setOf<IElementType?>(
-            T.COMMA, T.RBRACKET, T.RPAREN, T.RBRACE, T.SEMICOLON, T.EQEQ, T.NEQ, T.LT, T.GT, T.LE, T.AMPAMP,
-            T.PIPE_PIPE, T.QQ, T.DOTDOT, T.DOTDOT_EQ, T.EQ, T.PLUS, T.STAR, T.SLASH, T.PERCENT, T.AMP, T.CARET, T.SHL,
+        val TOKENS_AFTER_HEAD_NAME = setOf<IElementType?>(
+            T.COMMA, T.FAT_ARROW, T.MINUS_EQ, T.RBRACKET, T.RPAREN, T.RBRACE, T.SEMICOLON, T.EQEQ, T.NEQ, T.LT, T.GT, T.LE, T.AMPAMP,
+            T.QQ, T.DOTDOT, T.DOTDOT_EQ, T.EQ, T.PLUS, T.STAR, T.SLASH, T.PERCENT, T.AMP, T.CARET, T.SHL,
             T.PLUS_EQ, T.STAR_EQ, T.SLASH_EQ, T.PERCENT_EQ, T.AMP_EQ, T.CARET_EQ, T.SHL_EQ,
         )
     }

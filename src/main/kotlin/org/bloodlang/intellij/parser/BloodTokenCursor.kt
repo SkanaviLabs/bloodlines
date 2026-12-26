@@ -216,6 +216,13 @@ internal abstract class BloodTokenCursor(private val b: PsiBuilder) {
     // Names
     // ---------------------------------------------------------------------
 
+    /**
+     * Whether the token at [i] is an infix `is`. A line-leading `is(` calls a function of that name;
+     * `is (a, b)` and `is .Some` go on with the line before.
+     */
+    protected fun isTestWord(i: Int): Boolean =
+        isContextual(i, "is") && !(newlineBefore(i) && kind(i + 1) === T.LPAREN && touchesNext(i))
+
     protected fun isTypeHead(i: Int): Boolean = kind(i) === T.IDENTIFIER && word(i) in T.TYPE_HEAD_WORDS
 
     protected fun isExpressionHead(i: Int): Boolean = kind(i) === T.IDENTIFIER && word(i) in EXPRESSION_HEADS
@@ -228,6 +235,13 @@ internal abstract class BloodTokenCursor(private val b: PsiBuilder) {
 
     /** Whether the token at [i] can name a declaration, a binding, a field or a label. */
     protected fun isName(i: Int): Boolean = kind(i) === T.IDENTIFIER || isKeyword(i, "view")
+
+    /** Whether the token at [i] can start the path of a type or trait: not a built-in type form such as `buf<..>`. */
+    protected fun isTypeName(i: Int): Boolean = isName(i) && when {
+        !isTypeHead(i) -> true
+        isContextual(i, "buf") || isContextual(i, "simd") -> kind(i + 1) !== T.LT
+        else -> false
+    }
 
     protected fun atName(): Boolean = isName(pos)
 
@@ -498,7 +512,9 @@ internal abstract class BloodTokenCursor(private val b: PsiBuilder) {
             else -> when (word) {
                 "type", "bundle", "trait", "service", "layer" -> isName(at + 1) && !isInfixWord(at + 1)
                 "impl" -> kind(at + 1) === T.LT || isName(at + 1) && !isInfixWord(at + 1)
-                "prop" -> kind(at + 1) === T.STRING_START
+                // `prop"text"` without a body is a tagged string.
+                "prop" -> kind(at + 1) === T.STRING_START &&
+                    (!touchesNext(at) || kind(next(at + 1)) === T.LBRACE || kind(next(at + 1)) === T.LPAREN)
                 else -> false
             }
         }

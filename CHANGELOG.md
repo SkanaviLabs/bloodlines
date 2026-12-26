@@ -6,6 +6,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.1.3]
+
+### Added
+
+- Support for Blood 0.0.24. All 6,248 files of the official repository parse without errors.
+- `try` and `provide` name values where no operand or block follows them: `if provide { a() }`, `f(try)`, `try += 1`.
+- The fallback of `??` may start on the next line.
+- `let` accepts alternatives that start with a name, as in `let None | Some(_) = x else { return }`, and contextual words at
+  the start of a pattern, as in `let default.S { x } = s`.
+- `buf` without `<` and contextual words after `dyn` and in bounds name types and traits: `buf.S`, `dyn view.T`,
+  `<T: scope.T>`.
+- Contextual words and keywords after a dot tag strings: `from"users"`, `sql.where"id = 1"`, `view"v"`.
+
+### Changed
+
+- A line that starts with `is(` calls a function named `is`. `is (a, b)` still tests the value on the line before.
+- Reported as errors, as Blood 0.0.24 does: a built-in type form as a trait (`dyn simd<u8, 4>`, `<T: dyn Shape>`), a head
+  such as `try` before a `{` on the next line, and a `..$stmts` splice without a `;` or line break after it.
+
+### Fixed
+
+- `t. 0.1` and `t.` with `0.1` on the next line are two tuple indexes, not a decimal number.
+- Capitalized names between the alternatives of a `let` or `for` pattern are variants, not new variables.
+
 ## [1.1.2]
 
 ### Fixed

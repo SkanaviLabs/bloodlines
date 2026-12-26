@@ -153,7 +153,7 @@ internal abstract class BloodExpressionParser(b: PsiBuilder) : BloodPatternParse
             if (open.size < MAX_CHAIN) open.add(m) else m?.drop()
             advance()
             m = mark()
-            if (newlineBefore() || operandIsMissing()) {
+            if (operandIsMissing()) {
                 error("`??` needs a fallback after it: write (f()?)? to unwrap both fails and Option")
                 break
             }
@@ -198,7 +198,7 @@ internal abstract class BloodExpressionParser(b: PsiBuilder) : BloodPatternParse
         var links = 0
         var flat = false
         while (true) {
-            val test = atContextual("is")
+            val test = isTestWord(pos)
             val infix = if (test) null else infixOperator()
             val level = if (test) IS_LEVEL else infix?.level ?: break
             if (level < minLevel) break
@@ -325,7 +325,7 @@ internal abstract class BloodExpressionParser(b: PsiBuilder) : BloodPatternParse
         var computed = false
         // `all { .. }` read as a name keeps its brace for the enclosing header.
         val headBeforeBrace = isExpressionHead(pos) && !atContextual("assert") && kind(pos + 1) === T.LBRACE
-        val taggable = isPlainWord(pos) || atContextual("prop")
+        val taggable = atName()
         val primary = parsePrimary(literals, headBeforeBrace)
         if (primary == null) {
             m?.drop()
@@ -349,7 +349,7 @@ internal abstract class BloodExpressionParser(b: PsiBuilder) : BloodPatternParse
                     m?.done(T.FIELD_EXPR)
                     shape = Shape.MEMBER
                 }
-                at(T.STRING_START) && first && taggable && nameBefore && touchesPrevious() -> {
+                at(T.STRING_START) && first && taggable && nameBefore && kind(pos - 1) !== T.INTEGER && touchesPrevious() -> {
                     outer = m?.precede()
                     parseStringLiteral()
                     m?.done(T.TAGGED_STRING_EXPR)
@@ -567,6 +567,9 @@ internal abstract class BloodExpressionParser(b: PsiBuilder) : BloodPatternParse
     /** `a.b.c`, with the struct literal that may follow it: `m.Point { x: 1 }`. */
     private fun parsePath(literals: Boolean, headBeforeBrace: Boolean): Shape {
         val m = mark()
+        if (literals && isExpressionHead(pos) && !atContextual("assert") && kind(pos + 1) === T.LBRACE) {
+            error("`${word(pos)}` names no value before a `{`")
+        }
         if (atKeyword("self") || atKeyword("Self")) advance() else wrapReference()
         if (at(T.PIN) && touchesPrevious()) {
             m?.done(T.PATH_EXPR)
@@ -898,7 +901,8 @@ internal abstract class BloodExpressionParser(b: PsiBuilder) : BloodPatternParse
         if (!atKeyword("view") || newlineBefore(operand)) return
         val startsOperand = when (kind(operand)) {
             T.IDENTIFIER -> !isContextual(operand, "is") && !isContextual(operand, "as")
-            T.INTEGER, T.FLOAT, T.CHAR, T.STRING_START, T.RAW_STRING, T.BYTE_STRING, T.C_STRING -> true
+            T.INTEGER, T.FLOAT, T.CHAR, T.RAW_STRING, T.BYTE_STRING, T.C_STRING -> true
+            T.STRING_START -> !touchesNext(pos) // `view"v"` is a tagged string
             T.KEYWORD -> word(operand) in KEYWORDS_STARTING_OPERANDS
             else -> false
         }

@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.1.4]
+
+### Added
+
+- Support for Blood 0.0.25. All 6,248 files of the official repository parse without errors. This Blood release fixes the
+  compiler and does not change the syntax or the standard library, so the plugin works as in 1.1.3.
+
 ## [1.1.3]
 
 ### Added

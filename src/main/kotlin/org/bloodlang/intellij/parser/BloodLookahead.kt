@@ -12,7 +12,7 @@ import org.bloodlang.intellij.BloodTypes as T
  * and whether a line-leading `|` starts a closure.
  *
  * Each answer follows the compiler's parser (`compiler/syntax/parse` of Blood
- * 0.0.24), because the same tokens have more than one plausible reading.
+ * 0.0.25), because the same tokens have more than one plausible reading.
  */
 internal abstract class BloodLookahead(b: PsiBuilder) : BloodTypeParser(b) {
 

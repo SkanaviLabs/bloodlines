@@ -829,7 +829,7 @@ internal abstract class BloodExpressionParser(b: PsiBuilder) : BloodPatternParse
         return parseSpliceOperand()
     }
 
-    /** `for pattern in source if filter`, a [T.FOR_EXPR] whose binders the whole list sees. */
+    /** `for pattern in move? source if filter`, a [T.FOR_EXPR] whose binders the whole list sees. */
     private fun parseComprehension() {
         val m = mark()
         advance() // for
@@ -837,6 +837,7 @@ internal abstract class BloodExpressionParser(b: PsiBuilder) : BloodPatternParse
         if (eat(T.COLON)) parseType()
         if (atContextual("in")) {
             wrapContextual()
+            if (atKeyword("move")) advance()
             parseIterable(literals = true)
         } else {
             error("expected `in` in comprehension")

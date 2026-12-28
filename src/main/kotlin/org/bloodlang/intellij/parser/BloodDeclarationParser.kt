@@ -304,6 +304,9 @@ internal class BloodDeclarationParser(b: PsiBuilder) : BloodControlFlowParser(b)
     private fun parseFunction(owner: Owner) {
         val bound = owner == Owner.EXTERN && attributes.any { it in BINDING_ATTRIBUTES }
         advance() // fn
+        if (owner != Owner.FILE && atName() && kind(pos + 1) === T.DOT) {
+            error("a member's name cannot be qualified with `.`: write it without the prefix")
+        }
         parseDeclarationName()
         if (owner == Owner.EXTERN && at(T.LT)) error("an extern function takes no type parameters")
         parseTypeParameters(defaults = false)

@@ -182,6 +182,29 @@ class BloodParserGrammarTest : BloodLightTestCase() {
         assertEquals(1, nodes(T.IS_EXPR).size)
     }
 
+    fun testLineLeadingLabelNamedIsEndsTheValueBeforeIt() {
+        assertNoErrors(configure("fn f(x: u64) -> S {\n S {\n  a: x\n  is: 3\n }\n}"))
+        assertTrue(nodes(T.IS_EXPR).isEmpty())
+    }
+
+    fun testComprehensionMovesItsSource() {
+        assertNoErrors(configure("fn f(xs: Vec<u64>) { [x for x in move xs] }"))
+        assertTrue(nodes(T.MOVE_EXPR).isEmpty())
+        val source = references().last()
+        assertEquals("xs", source.text)
+        assertEquals(T.PARAM, resolveAt(source.textOffset)?.node?.elementType)
+    }
+
+    fun testShorthandPatternFieldNeverNamesAConstant() {
+        val code = "const LIMIT: u64 = 3\nstruct P { LIMIT: u64 }\n" +
+            "fn f(p: P) -> u64 { match p { P { LIMIT } => LIMIT + 1 } }\n" +
+            "fn g(p: P) -> bool { p is P { LIMIT: LIMIT } }"
+        assertNoErrors(configure(code))
+        assertEquals(listOf("LIMIT"), nodes(T.BINDER).map { it.text })
+        assertEquals(T.BINDER, resolveAt(code.indexOf("LIMIT + 1"))?.node?.elementType)
+        assertEquals(T.CONST_DECL, resolveAt(code.lastIndexOf("LIMIT"))?.node?.elementType)
+    }
+
     fun testContextualWordsTagStrings() {
         assertNoErrors(configure("fn f() { g(from\"a\", sql.where\"b\", view\"c\") }"))
         assertEquals(listOf("from\"a\"", "sql.where\"b\"", "view\"c\""), nodes(T.TAGGED_STRING_EXPR).map { it.text })
@@ -530,6 +553,60 @@ class BloodParserGrammarTest : BloodLightTestCase() {
           pub a: u64
         }
         """,
+        """
+        fn f(xs: Vec<u64>) -> Vec<u64> { [x for x: u64 in move xs if x > 1] }
+        fn g() -> Vec<u64> { [x for x in move 0..=10] }
+        fn h(a: S) { [x for x in move move a.xs]
+          [x for x in (move xs)] }
+        """,
+        """
+        struct S { a: u64 = 1
+          is: u64 = 2 }
+        fn f(a: u64
+          is: u64) -> S {
+          f(a: 1
+            is: 3)
+          S {
+            a: a
+              is .None
+            is: is
+          }
+        }
+        """,
+        """
+        fn f(a: S, x: u64) {
+          if a.is && P { x } is P { .. } { 1 }
+          if a.is() && P { x } is P { .. } { 1 }
+          if a.is { x } is a.is { .. } { 1 }
+          if a.is && scope { 1 } is 1 { 2 }
+          if a.is { x } else { 2 }
+        }
+        """,
+        """
+        bundle Both = {
+          A.One
+          B.Two // second
+          C.Three, D.Four
+        }
+        layer Old = {
+          A.One
+          B.Two
+        }
+        """,
+        """
+        fn f(t: u64, v: str, p: u64, x: u64) {
+          quote { match x { ${D}t.${D}v(val) => val, ${D}t.Some(a, b) => a, ${D}(t).${D}(v)(${D}p) => 0, _ => 1 } }
+          quote { if x is ${D}t.${D}v(val) { val } }
+          quote {
+            let ok = x is ${D}t.${D}v
+            (ok)
+          }
+        }
+        """,
+        """
+        service S { fn r#fn() -> u64; fn clone(x: u64) -> u64 }
+        fn S.total() -> u64 { 1 }
+        """,
         )
 
         val REFUSED = listOf(
@@ -737,6 +814,36 @@ class BloodParserGrammarTest : BloodLightTestCase() {
         """,
         """
         struct S { x: mut u64 }
+        """,
+        """
+        fn f(xs: Vec<u64>) { [x for x in mut xs] }
+        """,
+        """
+        fn f() { _ = 5 }
+        """,
+        """
+        bundle Both = { A.One B.Two }
+        """,
+        """
+        service S { fn S.a() -> u64 }
+        """,
+        """
+        trait T { fn T.run() }
+        """,
+        """
+        impl T for P { fn T.run() {} }
+        """,
+        """
+        layer L: S { fn S.a() -> u64 { 1 } }
+        """,
+        """
+        fn f(t: u64, v: str, x: u64) { quote { match x { ${D}t.${D}v() => 0, _ => 1 } } }
+        """,
+        """
+        fn f(t: u64, v: str, x: u64) { quote { match x { ${D}t.${D}v(a, ..) => 0, _ => 1 } } }
+        """,
+        """
+        fn f(p: u64, x: u64) { quote { match x { ${D}p(a) => 0, _ => 1 } } }
         """,
         )
     }

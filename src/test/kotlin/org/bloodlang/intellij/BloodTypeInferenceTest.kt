@@ -542,6 +542,12 @@ class BloodTypeInferenceTest : BloodLightTestCase() {
         assertFieldResolvesAt(offsetOf("p.x") + 2, "x", offsetOf("x: u64"))
     }
 
+    fun testClonedOptionKeepsItsValueType() {
+        assertNoErrors(configure("fn f(xs: Vec<str>) {\n let a = xs.first().cloned()\n let b = a ?? \"\"\n}"))
+        assertBindingType("a", "Option<str>")
+        assertBindingType("b", "str")
+    }
+
     fun testPreludeGenericConstructorsInferTypes() {
         val file = configure(
             """

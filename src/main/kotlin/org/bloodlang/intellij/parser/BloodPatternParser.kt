@@ -214,7 +214,8 @@ internal abstract class BloodPatternParser(b: PsiBuilder) : BloodLookahead(b) {
                     parsePattern(matching)
                 }
                 else -> {
-                    if (matching && startsUppercase(pos)) wrapReference() else declareBinder()
+                    // Always a new name, even when a constant is called the same.
+                    declareBinder()
                     if (!at(T.COMMA) && !at(T.RBRACE)) markMissingComma()
                     true
                 }
@@ -238,7 +239,7 @@ internal abstract class BloodPatternParser(b: PsiBuilder) : BloodLookahead(b) {
         separator?.done(T.COMMA)
     }
 
-    /** `$p`, `$t.$v` or `$t.V { .. }` inside a quote. */
+    /** `$p`, `$t { .. }`, `$t.$v` or `$t.V`, the last two with fields in braces or parentheses, inside a quote. */
     private fun parseSplicePattern(matching: Boolean, braces: Boolean) {
         advance() // $
         if (!parseSpliceOperand()) return
@@ -250,6 +251,8 @@ internal abstract class BloodPatternParser(b: PsiBuilder) : BloodLookahead(b) {
             } else if (!parseMemberName()) {
                 return
             }
+            parseVariantFields(matching, braces)
+            return
         }
         if (at(T.LBRACE) && (braces || patternFieldsFollow(pos))) parsePatternFields(matching)
     }

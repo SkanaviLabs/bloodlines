@@ -59,7 +59,8 @@ internal sealed class BloodCompletionPosition {
                 return None
             }
             if (previousType === T.DOT) return afterDot(previous, parent)
-            if (parentType === T.NAME) return declaredName(parent, previous)
+            // A shorthand pattern field declares a variable, but its name is that of a field.
+            if (parentType === T.NAME) return fieldLabel(leaf) ?: declaredName(parent, previous)
 
             val owner = if (parent is PsiErrorElement) parent.parent else parent
             val newLine = previous == null || hasLineBreak(previous, leaf)
@@ -152,7 +153,11 @@ internal sealed class BloodCompletionPosition {
         }
 
         private fun fieldLabel(leaf: PsiElement): FieldLabel? {
-            val slot = if (leaf.parent.elementType === T.REFERENCE_EXPR) leaf.parent else leaf
+            val slot = when (leaf.parent.elementType) {
+                T.REFERENCE_EXPR -> leaf.parent
+                T.NAME -> leaf.parent.parent.takeIf { it.elementType === T.BINDER } ?: return null
+                else -> leaf
+            }
             val container = slot.parent ?: return null
             val inPattern = container.elementType in PATTERN_OWNERS
             if (container.elementType !== T.STRUCT_LITERAL && !inPattern) return null

@@ -47,7 +47,7 @@ internal object BloodVocabulary {
 
     /** Names worth asking the semantic model about; unknown ones are dropped by it. */
     val BUILTIN_MEMBERS: List<String> = listOf(
-        "abs", "and_then", "byte", "cap", "chars", "clamp", "clear", "clone", "cmp", "contains", "count", "ends_with",
+        "abs", "and_then", "byte", "cap", "chars", "clamp", "clear", "clone", "cloned", "cmp", "contains", "count", "ends_with",
         "eq", "err", "error", "filter", "find", "find_from", "first", "floor_char_boundary", "get", "get_cloned",
         "get_view", "insert", "is_char_boundary", "is_empty", "is_err", "is_none", "is_ok", "is_some", "items",
         "items_view", "join", "keys_view", "last", "len", "lines", "load", "lookup", "map", "max", "min", "next", "ok",

@@ -217,11 +217,11 @@ internal abstract class BloodTokenCursor(private val b: PsiBuilder) {
     // ---------------------------------------------------------------------
 
     /**
-     * Whether the token at [i] is an infix `is`. A line-leading `is(` calls a function of that name;
-     * `is (a, b)` and `is .Some` go on with the line before.
+     * Whether the token at [i] is an infix `is`. A line-leading `is(` calls a function of that name and
+     * `is:` is a label; `is (a, b)` and `is .Some` go on with the line before.
      */
     protected fun isTestWord(i: Int): Boolean =
-        isContextual(i, "is") && !(newlineBefore(i) && kind(i + 1) === T.LPAREN && touchesNext(i))
+        isContextual(i, "is") && !(newlineBefore(i) && (kind(i + 1) === T.COLON || kind(i + 1) === T.LPAREN && touchesNext(i)))
 
     protected fun isTypeHead(i: Int): Boolean = kind(i) === T.IDENTIFIER && word(i) in T.TYPE_HEAD_WORDS
 

@@ -33,7 +33,7 @@ class BloodPackageNameTest : TestCase() {
         assertEquals("'std' is a reserved root namespace", BloodPackageName.problem("std.x", program = false))
     }
 
-    /** What Blood 0.0.25 does; [BloodRealToolchainNewProjectTest] compares these lists with the real CLI. */
+    /** What Blood 0.0.26 does; [BloodRealToolchainNewProjectTest] compares these lists with the real CLI. */
     companion object {
         val NORMALISED: Map<String, String> = mapOf("my-app" to "my_app", "MyApp" to "myapp", "a-b.c-d" to "a_b.c_d", "-lead" to "_lead")
 

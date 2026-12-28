@@ -6,6 +6,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.1.5]
+
+### Added
+
+- Support for Blood 0.0.26. All 6,553 files of the official repository parse without errors.
+- `[x for x in move xs]` takes its items out of the source.
+- In a quote, a pattern on a spliced type takes positional fields: `$t.$v(val)`, `$t.Some(a, b)`.
+- `Option.cloned` in completion and type inference.
+- Completion of field names in patterns also works after the first letters and in `let P { .. } = p`.
+
+### Changed
+
+- A shorthand field in a pattern always declares a variable, as in Blood 0.0.26: `P { LIMIT }` no longer refers to a constant
+  `LIMIT`. Write `P { LIMIT: LIMIT }` to compare with it.
+- A line that starts with `is:` is a field, parameter or argument named `is`, not a test of the line before.
+- Reported as errors, as Blood 0.0.26 does: member names with a prefix, such as `fn S.a()` in `service S`.
+
+### Fixed
+
+- `if a.is && P { x } is P { .. } { .. }`: a member named `is` no longer hides the struct literal after it.
+
 ## [1.1.4]
 
 ### Added

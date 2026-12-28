@@ -12,7 +12,7 @@ import org.bloodlang.intellij.BloodTypes as T
  * and whether a line-leading `|` starts a closure.
  *
  * Each answer follows the compiler's parser (`compiler/syntax/parse` of Blood
- * 0.0.25), because the same tokens have more than one plausible reading.
+ * 0.0.26), because the same tokens have more than one plausible reading.
  */
 internal abstract class BloodLookahead(b: PsiBuilder) : BloodTypeParser(b) {
 
@@ -299,7 +299,8 @@ internal abstract class BloodLookahead(b: PsiBuilder) : BloodTypeParser(b) {
                     i = close + 1
                 }
                 else -> {
-                    if (isContextual(i, "is")) return false
+                    // `a.is` names a member.
+                    if (isContextual(i, "is") && (i == pos || kind(i - 1) !== T.DOT)) return false
                     i = next(i)
                 }
             }

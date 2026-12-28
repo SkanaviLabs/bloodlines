@@ -64,6 +64,16 @@ interpolated references.</li>
     ]]></description>
 
     <change-notes><![CDATA[
+<p><b>1.1.5</b></p>
+<ul>
+<li>Checked against Blood 0.0.26: all of its source files parse without errors.</li>
+<li>A shorthand field in a pattern, as in <code>P { LIMIT }</code>, always declares a variable and never refers to a
+constant.</li>
+<li>New syntax: <code>[x for x in move xs]</code>, positional fields after a spliced variant in a quote
+(<code>$t.$v(val)</code>), and lines that start with a label named <code>is:</code>.</li>
+<li>Member names with a prefix, such as <code>fn S.a()</code> in <code>service S</code>, are reported as errors.</li>
+<li><code>Option.cloned</code> in completion and type inference.</li>
+</ul>
 <p><b>1.1.4</b></p>
 <ul>
 <li>Checked against Blood 0.0.25: all of its source files parse without errors. This Blood release does not change the syntax

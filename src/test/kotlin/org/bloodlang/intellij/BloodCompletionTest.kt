@@ -123,7 +123,7 @@ class BloodCompletionTest : BloodLightTestCase() {
     fun testBuiltinMembersResolve() {
         assertOffers(complete("fn f(xs: Vec<u64>) {\n    xs.<caret>\n}\n"), "len", "push", "get_view")
         val option = complete("fn f(x: Option<u64>) {\n    x.<caret>\n}\n")
-        assertOffers(option, "is_some")
+        assertOffers(option, "is_some", "cloned")
         assertOmits(option, "push")
         assertOffers(complete("fn f() {\n    let v: Vec<u64> = Vec.<caret>\n}\n"), "new", "with_capacity")
     }
@@ -198,6 +198,10 @@ class BloodCompletionTest : BloodLightTestCase() {
     fun testPatternFieldLabels() {
         val offered = complete("$status\nfn f(s: Status) -> u64 {\n    match s { .Moved { <caret> } => 1, _ => 0 }\n}\n")
         assertEquals(setOf("from", "to"), offered.toSet())
+        val arm = "$status\nfn f(s: Status) -> u64 {\n    match s { .Moved { from, %s, .. } => 1, _ => 0 }\n}\n"
+        assertInserted(arm.format("t<caret>"), "to", arm.format("to<caret>"))
+        val let = complete("$point\nfn f(p: Point) {\n    let Point { <caret> } = p\n}\n")
+        assertEquals(setOf("x", "y"), let.toSet())
     }
 
     // --- types ------------------------------------------------------------

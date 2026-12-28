@@ -1276,6 +1276,7 @@ internal class BloodMemberResolver(private val session: BloodSemanticSession) {
                     "Option" -> return when (name) {
                         "is_some", "is_none" -> BloodType.Builtin("bool")
                         "unwrap_or", "value" -> arg(0)
+                        "cloned" -> BloodType.Builtin("Option", listOf(arg(0)))
                         "map", "and_then", "or", "take" -> BloodType.Builtin("Option", listOf(BloodType.TypeParam("U")))
                         "ok_or" -> BloodType.Builtin("Result", listOf(arg(0), BloodType.TypeParam("E")))
                         else -> null

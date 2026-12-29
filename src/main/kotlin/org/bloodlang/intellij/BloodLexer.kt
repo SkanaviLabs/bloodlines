@@ -397,8 +397,29 @@ class BloodLexer : LexerBase() {
         }
     }
 
-    private fun afterMemberDot(pos: Int): Boolean =
-        pos > 0 && charAt(pos - 1) == '.' && !(pos > 1 && charAt(pos - 2) == '.')
+    /** Whether the last token before [pos] is a `.`; blanks, line breaks and `//` comments may stand between. */
+    private fun afterMemberDot(pos: Int): Boolean {
+        var end = pos
+        while (true) {
+            var brokeLine = false
+            while (end > 0 && charAt(end - 1).isWhitespace()) {
+                end--
+                if (charAt(end) == '\n' || charAt(end) == '\r') brokeLine = true
+            }
+            if (brokeLine) {
+                var lineStart = end
+                while (lineStart > 0 && charAt(lineStart - 1) != '\n' && charAt(lineStart - 1) != '\r') lineStart--
+                val comment = (lineStart until end - 1).firstOrNull { charAt(it) == '/' && charAt(it + 1) == '/' }
+                if (comment != null) {
+                    // A doc comment is a token of its own.
+                    if (charAt(comment + 2) == '/' && charAt(comment + 3) != '/') return false
+                    end = comment
+                    continue
+                }
+            }
+            return end > 0 && charAt(end - 1) == '.' && !(end > 1 && charAt(end - 2) == '.')
+        }
+    }
 
     private fun matchIntegerSuffix(index: Int): Int? {
         for (suffix in INTEGER_SUFFIXES) {

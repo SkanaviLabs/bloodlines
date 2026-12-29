@@ -23,7 +23,7 @@ internal abstract class BloodPatternParser(b: PsiBuilder) : BloodLookahead(b) {
      * Parses `A | B | ..`.
      *
      * In a [matching] pattern a capitalized bare name is a variant or constant to compare with; in a
-     * binding one every bare name binds. Without [braces] a `{` after the pattern may open a body, so
+     * binding one every bare name binds, except between the `|` of alternatives. Without [braces] a `{` after the pattern may open a body, so
      * it reads as fields only where the compiler reads it so. Without [alternatives] a `|` ends the
      * pattern.
      */
@@ -32,10 +32,11 @@ internal abstract class BloodPatternParser(b: PsiBuilder) : BloodLookahead(b) {
         braces: Boolean = true,
         alternatives: Boolean = true,
     ): Boolean = nested("pattern") {
-        if (!parseSinglePattern(matching, braces)) return@nested false
+        val first = matching || alternatives && kind(pos + 1) === T.PIPE
+        if (!parseSinglePattern(first, braces)) return@nested false
         while (alternatives && at(T.PIPE)) {
             advance()
-            if (!parseSinglePattern(matching, braces)) return@nested false
+            if (!parseSinglePattern(matching = true, braces)) return@nested false
         }
         true
     }
@@ -174,7 +175,7 @@ internal abstract class BloodPatternParser(b: PsiBuilder) : BloodLookahead(b) {
         val alternative = kind(after) === T.PIPE
         val inIf = directlyInIfPattern()
         if (!inIf && !alternative) return false
-        val tested = inIf && isContextual(after, "is")
+        val tested = inIf && isTestWord(after)
         val readsLiterals = inIf && ifConditionReadsLiterals
         return when (braceShape(open)) {
             BraceShape.FIELDS -> tested || alternative || readsLiterals
@@ -213,7 +214,8 @@ internal abstract class BloodPatternParser(b: PsiBuilder) : BloodLookahead(b) {
                     parsePattern(matching)
                 }
                 else -> {
-                    if (matching && startsUppercase(pos)) wrapReference() else declareBinder()
+                    // Always a new name, even when a constant is called the same.
+                    declareBinder()
                     if (!at(T.COMMA) && !at(T.RBRACE)) markMissingComma()
                     true
                 }
@@ -237,7 +239,7 @@ internal abstract class BloodPatternParser(b: PsiBuilder) : BloodLookahead(b) {
         separator?.done(T.COMMA)
     }
 
-    /** `$p`, `$t.$v` or `$t.V { .. }` inside a quote. */
+    /** `$p`, `$t { .. }`, `$t.$v` or `$t.V`, the last two with fields in braces or parentheses, inside a quote. */
     private fun parseSplicePattern(matching: Boolean, braces: Boolean) {
         advance() // $
         if (!parseSpliceOperand()) return
@@ -249,6 +251,8 @@ internal abstract class BloodPatternParser(b: PsiBuilder) : BloodLookahead(b) {
             } else if (!parseMemberName()) {
                 return
             }
+            parseVariantFields(matching, braces)
+            return
         }
         if (at(T.LBRACE) && (braces || patternFieldsFollow(pos))) parsePatternFields(matching)
     }

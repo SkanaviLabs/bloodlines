@@ -14,6 +14,58 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A pinned Blood version comes only from the Blood toolchain itself, for Bloodshot as for every other project: a missing one
   is reported with a link that installs it. The lookup in Bloodshot's `.toolchain` directory is gone.
 
+## [1.1.5]
+
+### Added
+
+- Support for Blood 0.0.26. All 6,553 files of the official repository parse without errors.
+- `[x for x in move xs]` takes its items out of the source.
+- In a quote, a pattern on a spliced type takes positional fields: `$t.$v(val)`, `$t.Some(a, b)`.
+- `Option.cloned` in completion and type inference.
+- Completion of field names in patterns also works after the first letters and in `let P { .. } = p`.
+
+### Changed
+
+- A shorthand field in a pattern always declares a variable, as in Blood 0.0.26: `P { LIMIT }` no longer refers to a constant
+  `LIMIT`. Write `P { LIMIT: LIMIT }` to compare with it.
+- A line that starts with `is:` is a field, parameter or argument named `is`, not a test of the line before.
+- Reported as errors, as Blood 0.0.26 does: member names with a prefix, such as `fn S.a()` in `service S`.
+
+### Fixed
+
+- `if a.is && P { x } is P { .. } { .. }`: a member named `is` no longer hides the struct literal after it.
+
+## [1.1.4]
+
+### Added
+
+- Support for Blood 0.0.25. All 6,248 files of the official repository parse without errors. This Blood release fixes the
+  compiler and does not change the syntax or the standard library, so the plugin works as in 1.1.3.
+
+## [1.1.3]
+
+### Added
+
+- Support for Blood 0.0.24. All 6,248 files of the official repository parse without errors.
+- `try` and `provide` name values where no operand or block follows them: `if provide { a() }`, `f(try)`, `try += 1`.
+- The fallback of `??` may start on the next line.
+- `let` accepts alternatives that start with a name, as in `let None | Some(_) = x else { return }`, and contextual words at
+  the start of a pattern, as in `let default.S { x } = s`.
+- `buf` without `<` and contextual words after `dyn` and in bounds name types and traits: `buf.S`, `dyn view.T`,
+  `<T: scope.T>`.
+- Contextual words and keywords after a dot tag strings: `from"users"`, `sql.where"id = 1"`, `view"v"`.
+
+### Changed
+
+- A line that starts with `is(` calls a function named `is`. `is (a, b)` still tests the value on the line before.
+- Reported as errors, as Blood 0.0.24 does: a built-in type form as a trait (`dyn simd<u8, 4>`, `<T: dyn Shape>`), a head
+  such as `try` before a `{` on the next line, and a `..$stmts` splice without a `;` or line break after it.
+
+### Fixed
+
+- `t. 0.1` and `t.` with `0.1` on the next line are two tuple indexes, not a decimal number.
+- Capitalized names between the alternatives of a `let` or `for` pattern are variants, not new variables.
+
 ## [1.1.2]
 
 ### Fixed

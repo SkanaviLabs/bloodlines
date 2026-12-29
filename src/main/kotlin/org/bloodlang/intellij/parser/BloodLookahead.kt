@@ -12,7 +12,7 @@ import org.bloodlang.intellij.BloodTypes as T
  * and whether a line-leading `|` starts a closure.
  *
  * Each answer follows the compiler's parser (`compiler/syntax/parse` of Blood
- * 0.0.23), because the same tokens have more than one plausible reading.
+ * 0.0.26), because the same tokens have more than one plausible reading.
  */
 internal abstract class BloodLookahead(b: PsiBuilder) : BloodTypeParser(b) {
 
@@ -178,8 +178,8 @@ internal abstract class BloodLookahead(b: PsiBuilder) : BloodTypeParser(b) {
 
     /**
      * Reads `<A, B>` as [parseTypeArguments] does, but refuses the readings that a comparison with a
-     * closure or a splice next to it would also have: `g(a < b, |x| from { x }, d > (0))` and
-     * `a < x\n||\nb > (d)`.
+     * closure, a splice or a test next to it would also have: `g(a < b, |x| from { x }, d > (0))`,
+     * `a < x\n||\nb > (d)` and `g(a < x, dyn is .None, b > (d))`.
      */
     private fun parseGuardedTypeArguments(): Boolean {
         advance() // <
@@ -188,7 +188,8 @@ internal abstract class BloodLookahead(b: PsiBuilder) : BloodTypeParser(b) {
             if (atSpliceStart() && !isTypeLikeSplice(pos)) return false
             val item = pos
             val pipe = at(T.PIPE) || at(T.PIPE_PIPE)
-            if (!parseType()) return false
+            sawDynTest = false
+            if (!parseType() || sawDynTest) return false
             if (pipe && separated && endsWithCeiling(item)) return false
             val comma = eat(T.COMMA)
             if (at(T.GT)) {
@@ -213,8 +214,9 @@ internal abstract class BloodLookahead(b: PsiBuilder) : BloodTypeParser(b) {
     /** Whether the cursor is at a type that no expression could start with. */
     private fun isTypeOnlyStart(): Boolean = when {
         atKeyword("fn") || atKeyword("Self") -> true
-        atContextual("dyn") -> isName(pos + 1) && !newlineBefore(pos + 1)
-        atKeyword("view") -> !newlineBefore(pos + 1) && isName(pos + 1)
+        atContextual("dyn") -> !newlineBefore(pos + 1) && (isTypeName(pos + 1) || isKeyword(pos + 1, "Self")) &&
+            !isContextual(pos + 1, "is") && !isContextual(pos + 1, "as") && !isContextual(pos + 1, "catch")
+        atKeyword("view") -> isViewType(pos) && !isAfterViewValue(pos + 1)
         else -> false
     }
 
@@ -268,11 +270,11 @@ internal abstract class BloodLookahead(b: PsiBuilder) : BloodTypeParser(b) {
     }
 
     /** Whether the brace at [open] closes right before an `is` test. */
-    protected fun isTestedByIs(open: Int): Boolean = isContextual(afterBraces(open), "is")
+    protected fun isTestedByIs(open: Int): Boolean = isTestWord(afterBraces(open))
 
     protected fun isTestedByIsOrBranch(open: Int): Boolean {
         val after = afterBraces(open)
-        return isContextual(after, "is") || kind(after) === T.LBRACE && !newlineBefore(after)
+        return isTestWord(after) || kind(after) === T.LBRACE && !newlineBefore(after)
     }
 
     /** Whether the cursor sits directly in an `if` condition, not in a nested operand or block. */
@@ -297,7 +299,8 @@ internal abstract class BloodLookahead(b: PsiBuilder) : BloodTypeParser(b) {
                     i = close + 1
                 }
                 else -> {
-                    if (isContextual(i, "is")) return false
+                    // `a.is` names a member.
+                    if (isContextual(i, "is") && (i == pos || kind(i - 1) !== T.DOT)) return false
                     i = next(i)
                 }
             }
@@ -310,6 +313,20 @@ internal abstract class BloodLookahead(b: PsiBuilder) : BloodTypeParser(b) {
         T.INTEGER, T.FLOAT -> kind(i - 1) !== T.DOT
         T.KEYWORD -> (word(i) == "true" || word(i) == "false") && kind(i - 1) !== T.DOT
         else -> false
+    }
+
+    /** Whether the braces at [open] hold a `=>` outside of nested delimiters, as arms and closures do. */
+    protected fun holdsArrow(open: Int): Boolean {
+        val close = closerOf(open)
+        var i = open + 1
+        while (i < close) {
+            i = when (kind(i)) {
+                T.FAT_ARROW -> return true
+                T.LPAREN, T.LBRACKET, T.LBRACE -> closerOf(i).takeIf { it >= 0 }?.plus(1) ?: return false
+                else -> next(i)
+            }
+        }
+        return false
     }
 
     /** Whether the same-line brace at [open] lists `match` arms. */

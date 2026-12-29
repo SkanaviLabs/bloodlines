@@ -1,0 +1,1331 @@
+/// Bloodlines. The Marketplace film for the Blood plugin for IntelliJ IDEA.
+/// Stage coordinates: 960 x 540 points. 120 bpm, and every cut lands on a beat.
+/// The IDE is redrawn and animated: every scene plays what the plugin does, on the code of `../demo`.
+namespace bloodshot.bloodlines
+
+priv const GROUND: ui.Color = ui.Color.srgb(24u8, 13u8, 15u8, 1.0)
+priv const INK: ui.Color = ui.Color.srgb(255u8, 244u8, 214u8, 1.0)
+priv const DIM: ui.Color = ui.Color.srgb(172u8, 152u8, 142u8, 1.0)
+priv const BLOOD: ui.Color = ui.Color.srgb(229u8, 57u8, 53u8, 1.0)
+priv const BLACK: ui.Color = ui.Color.srgb(40u8, 10u8, 14u8, 1.0)
+
+// The plugin's own editor colours.
+priv const KEYWORD: ui.Color = ui.Color.srgb(207u8, 142u8, 109u8, 1.0)
+priv const TYPE: ui.Color = ui.Color.srgb(229u8, 192u8, 123u8, 1.0)
+priv const FN: ui.Color = ui.Color.srgb(86u8, 168u8, 245u8, 1.0)
+priv const FIELD: ui.Color = ui.Color.srgb(199u8, 125u8, 187u8, 1.0)
+priv const STRING: ui.Color = ui.Color.srgb(106u8, 171u8, 115u8, 1.0)
+priv const PLAIN: ui.Color = ui.Color.srgb(188u8, 190u8, 196u8, 1.0)
+
+priv const MONO: u8 = 17u8
+priv const BOLD: u8 = 18u8
+priv const HEAVY: u8 = 16u8
+
+// The IDE window on the stage, and the size of a screenshot.
+priv const WX: f32 = 40.0
+priv const WY: f32 = 118.0
+priv const WW: f32 = 880.0
+priv const WH: f32 = 422.0
+priv const CLAIM: u64 = 4000
+priv const SHOTS: u64 = 8000
+priv const SHOT: u64 = 4000
+priv const ALSO: u64 = 60000
+priv const END: u64 = 64000
+priv const TOTAL: u64 = 69000
+priv const ICON: u32 = 20u32
+
+/// One feature: its chapter and its words.
+pub struct Shot {
+    chapter: u64
+    label: str
+    say: str
+}
+
+priv fn shots() -> Vec<Shot> {
+    [
+        Shot { chapter: 0, label: "color by role", say: "every name shows its blood type. even inside strings." },
+        Shot { chapter: 0, label: "hover docs", say: "the vitals: signature, types and your /// comments." },
+        Shot { chapter: 1, label: "go to declaration", say: "one click, straight to the heart of it." },
+        Shot { chapter: 1, label: "find usages", say: "every blood relative, in one list." },
+        Shot { chapter: 1, label: "go to symbol", say: "type a name. hit the right vein." },
+        Shot { chapter: 2, label: "type-aware completion", say: "it knows your type. and what comes next." },
+        Shot { chapter: 2, label: "errors as you type", say: "stops the bleeding: the mistake, the reason, the line." },
+        Shot { chapter: 3, label: "extract function", say: "one clean cut. parameters and types come along." },
+        Shot { chapter: 3, label: "rename", say: "new name, same blood. shorthand and strings too." },
+        Shot { chapter: 3, label: "safe delete", say: "still has a pulse? then it stays." },
+        Shot { chapter: 4, label: "new project", say: "fresh blood: application, library or workspace." },
+        Shot { chapter: 4, label: "green triangle", say: "press it and get the blood pumping." },
+        Shot { chapter: 4, label: "test tree", say: "your blood tests are back: expected, actual, line." },
+    ]
+}
+
+priv fn extras() -> Vec<str> {
+    ["extract variable", "go to class", "structure view", "breadcrumbs", "code folding", "smart typing",
+        "rerun failed tests", "new blood file", "color scheme page", "toolchain detection"]
+}
+
+pub struct Film {
+    shots: Vec<Shot>
+    label_w: Vec<f32>
+    extras: Vec<str>
+    extra_at: Vec<ui.Rect>
+    chapters: Vec<bloodshot.DisplayLine>
+    claims: Vec<bloodshot.DisplayLine>
+    title: bloodshot.DisplayLine
+    end_title: bloodshot.DisplayLine
+    also: bloodshot.DisplayLine
+    glyph: f32
+    w_blood: f32
+    w_ide: f32
+    w_just: f32
+    w_ext: f32
+    w_get: f32
+    w_market: f32
+    w_refused: f32
+}
+
+// ── Time ─────────────────────────────────────────────────────────────────────────────────────
+
+/// Fast arrival, soft landing, over `dur` ms from `at` ms.
+priv fn arrive(t: u64, at: u64, dur: u64) -> f32 {
+    bloodshot.ease_at(bloodshot.Ease.snap(), bloodshot.ramp(t, bloodshot.ms(at), bloodshot.ms(dur)))
+}
+
+priv fn glide(t: u64, at: u64, dur: u64) -> f32 {
+    bloodshot.ease_at(bloodshot.Ease.whip(), bloodshot.ramp(t, bloodshot.ms(at), bloodshot.ms(dur)))
+}
+
+priv fn past(t: u64, at: u64) -> bool { t >= bloodshot.ms(at) }
+
+/// Lub-dub: two soft kicks from `at` ms.
+priv fn heart(t: u64, at: u64) -> f32 {
+    bloodshot.flash(t, bloodshot.ms(at), bloodshot.ms(200)) + 0.6 * bloodshot.flash(t, bloodshot.ms(at + 220), bloodshot.ms(260))
+}
+
+priv fn lerp(a: f32, b: f32, u: f32) -> f32 { a + (b - a) * u }
+
+// ── Marks ────────────────────────────────────────────────────────────────────────────────────
+
+priv fn write(mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, key: str, text: str, x: f32, y: f32, size: f32, face: u8, ink: ui.Color) {
+    bloodshot.draw_text(mut v, mut stage, key, text, bloodshot.TextSpec { x, y, size_pt: size, face, ink })
+}
+
+/// Dark words on a rounded cream line, like the lines in the plugin icon. `x`, `y` is its corner, `w` the width of the text.
+priv fn label(mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, key: str, text: str, x: f32, y: f32, w: f32, size: f32, pose: bloodshot.gpu.LayerTransform, fill: ui.Color = INK) {
+    if pose.opacity <= 0.002 { return }
+    let pad = size * 0.62
+    let h = size * 1.5
+    stage.layer_begin(v, pose)
+    let _ = bloodshot.draw_panel(mut v, "${key}_slab", ui.Rect.new(x, y, w + 2.0 * pad, h), bloodshot.PanelSpec { fill, radius: h * 0.5 })
+    write(mut v, mut stage, "${key}_text", text, x + pad, y + (h - bloodshot.line_height(size)) * 0.5, size, BOLD, BLACK)
+    stage.layer_end(v)
+}
+
+/// A heavy poster line that slams in: `y` is the baseline.
+priv fn poster(v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, line: bloodshot.DisplayLine, x: f32, y: f32, align: f32, ink: ui.Color, u: f32, from: f32, dip: bool = false) {
+    if u <= 0.002 { return }
+    let s = lerp(from, 1.0, u)
+    stage.layer_begin(v, bloodshot.gpu.LayerTransform { anchor_x: x, anchor_y: y - line.cap_pt * 0.5, sx: s, sy: s, opacity: ui.clamp01(u * 1.6) })
+    line.draw(mut stage, bloodshot.DisplaySpot { x, y, align, ink: if dip { BLOOD } else { ink }, top_ink: if dip { .Some(ink) } else { .None } })
+    stage.layer_end(v)
+}
+
+priv fn frame(mut v: ui.View<bloodshot.PreviewMsg>, key: str, r: ui.Rect, w: f32) {
+    let _ = bloodshot.draw_panel(mut v, key, r, bloodshot.PanelSpec { border: BLOOD, border_w: w, radius: 8.0 })
+}
+
+// ── Scenes ───────────────────────────────────────────────────────────────────────────────────
+
+priv fn intro(film: Film, t: u64, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    // The drop hangs, falls and lands on beat 2; the name slams in on beat 4.
+    let fall = bloodshot.ramp(t, bloodshot.ms(400), bloodshot.ms(600))
+    let land = bloodshot.ramp(t, bloodshot.ms(990), bloodshot.ms(50)) * bloodshot.flash(t, bloodshot.ms(990), bloodshot.ms(470))
+    let up = arrive(t, 1850, 260)
+    let y = lerp(70.0, 260.0, fall * fall) - 165.0 * up
+    let h = 118.0 * (1.0 - 0.26 * land + 0.05 * heart(t, 2500) + 0.05 * heart(t, 3500))
+    let w = 118.0 * (1.0 + 0.24 * land + 0.05 * heart(t, 2500) + 0.05 * heart(t, 3500))
+    stage.image(ICON, ui.Rect.new(480.0 - w * 0.5, y + 118.0 - h, w, h), 1.0)
+    poster(v, mut stage, film.title, 480.0, 366.0, 0.5, INK, arrive(t, 1960, 260), 1.35, true)
+    bleeding(t, 2200, 36.0, 88.8, 366.0, v, mut stage)
+    splat(t, 1000, v, mut stage, 480.0, 372.0, 1.5, 1)
+    splat(t, 1960, v, mut stage, 300.0, 340.0, 1.8, 2)
+    splat(t, 1960, v, mut stage, 660.0, 340.0, 1.8, 3)
+    let u = arrive(t, 2500, 300)
+    if u > 0.002 {
+        let size: f32 = 27.0
+        let slab = film.w_blood + 2.0 * size * 0.62
+        let x = 480.0 - (slab + 14.0 + film.w_ide) * 0.5
+        let pose = bloodshot.gpu.LayerTransform { tx: -30.0 * (1.0 - u), opacity: u }
+        label(mut v, mut stage, "blood", "independent plugin", x, 424.0, film.w_blood, size, pose)
+        stage.layer_begin(v, pose)
+        write(mut v, mut stage, "ide", "for Blood in IntelliJ IDEA.", x + slab + 14.0, 427.6, size, MONO, INK)
+        stage.layer_end(v)
+    }
+}
+
+priv fn claim(film: Film, t: u64, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    fringe(t, CLAIM, 0.0, 44.0, v, mut stage)
+    for i in 0..film.claims.len() {
+        poster(v, mut stage, film.claims[i], 40.0, 126.0 + 92.0 * i.to_f32(), 0.0, INK, arrive(t, CLAIM + 500 * i, 220), 1.18)
+    }
+    let u = arrive(t, CLAIM + 1500, 260)
+    if u > 0.002 {
+        let pose = bloodshot.gpu.LayerTransform { ty: 14.0 * (1.0 - u), opacity: u }
+        let size: f32 = 29.0
+        stage.layer_begin(v, pose)
+        write(mut v, mut stage, "just", "just open a", 42.0, 388.0, size, MONO, INK)
+        write(mut v, mut stage, "file", "file and go.", 42.0 + film.w_just + film.w_ext + 2.0 * size * 0.62 + 28.0, 388.0, size, MONO, INK)
+        stage.layer_end(v)
+        label(mut v, mut stage, "ext", ".blood", 42.0 + film.w_just + 14.0, 384.0, film.w_ext, size, pose)
+    }
+    if past(t, CLAIM + 1500) {
+        write(mut v, mut stage, "fine", "finds your Blood toolchain by itself, then runs and tests with it.", 42.0, 456.0, 17.0, MONO, DIM)
+    }
+}
+
+// ── The IDE, drawn ───────────────────────────────────────────────────────────────────────────
+
+priv const PAPER: ui.Color = ui.Color.srgb(25u8, 26u8, 28u8, 1.0)
+priv const SHEET: ui.Color = ui.Color.srgb(39u8, 40u8, 43u8, 1.0)
+priv const EDGE: ui.Color = ui.Color.srgb(67u8, 69u8, 74u8, 1.0)
+priv const PICK: ui.Color = ui.Color.srgb(42u8, 67u8, 113u8, 1.0)
+priv const BUTTON: ui.Color = ui.Color.srgb(56u8, 113u8, 225u8, 1.0)
+priv const ROW: ui.Color = ui.Color.srgb(33u8, 35u8, 39u8, 1.0)
+priv const UI: ui.Color = ui.Color.srgb(223u8, 225u8, 229u8, 1.0)
+priv const FAINT: ui.Color = ui.Color.srgb(128u8, 131u8, 138u8, 1.0)
+priv const NUMBER: ui.Color = ui.Color.srgb(42u8, 172u8, 184u8, 1.0)
+priv const PARAM: ui.Color = ui.Color.srgb(169u8, 183u8, 208u8, 1.0)
+priv const SPACE: ui.Color = ui.Color.srgb(140u8, 147u8, 159u8, 1.0)
+priv const COMMENT: ui.Color = ui.Color.srgb(95u8, 130u8, 107u8, 1.0)
+priv const GREEN: ui.Color = ui.Color.srgb(98u8, 178u8, 100u8, 1.0)
+priv const ALARM: ui.Color = ui.Color.srgb(240u8, 84u8, 100u8, 1.0)
+priv const SUN: ui.Color = ui.Color.srgb(242u8, 197u8, 92u8, 1.0)
+priv const LINK: ui.Color = ui.Color.srgb(107u8, 155u8, 250u8, 1.0)
+
+priv const CODE: u8 = 19u8
+priv const ITALIC: u8 = 20u8
+priv const SANS: u8 = 21u8
+priv const SEMI: u8 = 22u8
+
+priv const CS: f32 = 16.5
+priv const LH: f32 = 24.0
+priv const X0: f32 = 104.0
+priv const Y0: f32 = 156.0
+
+// Code is written with its colours: `~k` starts keywords, `~t` types, and so on (see `role`).
+priv fn cart() -> Vec<str> {
+    [
+        "~knamespace ~gshop.cart", "", "~c/// `price` is in **cents**, so totals never round.",
+        "~kpub struct ~tLine~p {", "    ~dsku~p: ~kstr", "    ~dprice~p: ~ku64", "    ~dqty~p: ~ku64~p = ~n1", "~p}", "",
+        "~c/// Price of the whole line, in cents.",
+        "~kpub fn ~tLine~p.~ftotal~p(~aline~p: ~tLine~p) -> ~ku64 requires ~aline~p.~dqty~p > ~n0~p {",
+        "    ~aline~p.~dprice~p * ~aline~p.~dqty", "~p}", "",
+        "~kpub fn ~tLine~p.~flabel~p(~aline~p: ~tLine~p) -> ~kstr~p {",
+        "    ~s\"$${~aline~p.~dqty~s} x $${~aline~p.~dsku~s}\"",
+    ]
+}
+
+priv fn checkout() -> Vec<str> {
+    [
+        "~kpub fn ~fshipping~p(~asubtotal~p: ~ku64~p) -> ~ku64~p {",
+        "    ~kif ~asubtotal~p >= ~vFREE_SHIPPING~p { ~n0~p } ~kelse~p { ~n499~p }", "~p}", "",
+        "~kpub fn ~fcheckout~p(~afirst~p: ~tLine~p, ~asecond~p: ~tLine~p) -> ~kstr~p {",
+        "    ~klet ~psubtotal = ~afirst~p.~ftotal~p() + ~asecond~p.~ftotal~p()",
+        "    ~klet ~pdue = subtotal + ~fshipping~p(subtotal)",
+        "    ~klet ~pstatus = ~kif ~pdue > ~n0~p { ~tStatus~p.~vOpen~p } ~kelse~p { ~tStatus~p.~vPaid~p { ~dat~p: due } }",
+        "    ~klet ~pnote = ~kmatch ~pstatus {",
+        "        ~p.~vOpen~p => ~s\"awaiting payment\"~p,",
+        "        ~p.~vPaid~p { at } => ~s\"paid at $$~pat~s\"~p,",
+        "        ~p.~vShipped~p { tracking } => ~s\"shipped: $$~ptracking~s\"~p,",
+        "    ~p}", "    ~s\"$${~afirst~p.~flabel~p()~s}: $$~pdue~s cents, $$~pnote~s\"", "~p}",
+    ]
+}
+
+priv fn role(c: u8) -> ui.Color {
+    match c {
+        'k' => KEYWORD, 't' => TYPE, 'f' => FN, 'd' => FIELD, 'v' => FIELD, 's' => STRING, 'c' => COMMENT
+        'n' => NUMBER, 'a' => PARAM, 'g' => SPACE, 'b' => BLACK, 'r' => ALARM, 'l' => LINK, _ => PLAIN
+    }
+}
+
+/// The beat, in quarter seconds, on which a role gets its colour in the first scene.
+priv fn turn(c: u8) -> u64 {
+    match c { 'k' => 0, 't' => 1, 'f' => 2, 'd' => 3, 'v' => 3, 'a' => 3, 'n' => 4, 's' => 5, _ => 5 }
+}
+
+priv fn col(film: Film, c: f32) -> f32 { X0 + c * film.glyph }
+priv fn row(r: f32) -> f32 { Y0 + r * LH }
+
+/// True for the characters that JetBrains Mono joins into ligatures.
+priv fn joins(c: u8) -> bool { c == '-' || c == '>' || c == '=' || c == '/' || c == '*' || c == '+' }
+
+/// One line of marked-up code at `x`, `y`: its first `limit` characters. With `dawn` above zero the
+/// line starts grey and takes its colours from that millisecond on.
+priv fn paint(film: Film, t: u64, dawn: u64, mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, key: str, s: str, x: f32, y: f32, limit: u64 = 999) {
+    let kind: u8 = 'p'
+    let i: u64 = 0
+    let shown: u64 = 0
+    let part: u64 = 0
+    while i < s.len && shown < limit {
+        if s.byte(i) == '~' && i + 1 < s.len {
+            kind = s.byte(i + 1)
+            i += 2
+            continue
+        }
+        let from = i
+        while i < s.len && s.byte(i) != '~' && shown + (i - from) < limit {
+            i += 1
+            // The IDE draws `->` as two characters, so operators never share a run.
+            if i < s.len && joins(s.byte(i - 1)) && joins(s.byte(i)) { break }
+        }
+        let ink = role(kind)
+        if dawn > 0 { ink = bloodshot.mix_color(SPACE, ink, arrive(t, dawn + 250 * turn(kind), 260)) }
+        let face = if kind == 'c' || kind == 'v' { ITALIC } else { CODE }
+        write(mut v, mut stage, "${key}_$part", s[from..i], x + shown.to_f32() * film.glyph, y + 1.8, CS, face, ink)
+        shown += i - from
+        part += 1
+    }
+}
+
+/// The window: tabs, line numbers from `first`, the current line and the code.
+priv fn editor(film: Film, t: u64, dawn: u64, mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, tabs: [str], open: u64, lines: [str], first: u64, now: f32) {
+    let _ = bloodshot.draw_panel(mut v, "win", ui.Rect.new(WX, WY, WW, WH), bloodshot.PanelSpec { fill: PAPER })
+    let x = WX + 8.0
+    for i in 0..tabs.len {
+        let w = 44.0 + tabs[i].len.to_f32() * 7.4
+        if i == open { let _ = bloodshot.draw_panel(mut v, "tab$i", ui.Rect.new(x, WY + 5.0, w, 25.0), bloodshot.PanelSpec { fill: ui.Color.srgb(37u8, 54u8, 92u8, 1.0), border: ui.Color.srgb(53u8, 82u8, 143u8, 1.0), border_w: 1.0, radius: 6.0 }) }
+        stage.image(ICON, ui.Rect.new(x + 9.0, WY + 10.5, 14.0, 14.0), 1.0)
+        write(mut v, mut stage, "tabname$i", tabs[i], x + 28.0, WY + 9.0, 13.5, SANS, if i == open { UI } else { FAINT })
+        x += w + 6.0
+    }
+    let _ = bloodshot.draw_panel(mut v, "tabline", ui.Rect.new(WX, WY + 34.0, WW, 1.0), bloodshot.PanelSpec { fill: ROW })
+    if now >= 0.0 { let _ = bloodshot.draw_panel(mut v, "now", ui.Rect.new(WX, row(now), WW, LH), bloodshot.PanelSpec { fill: ROW }) }
+    let _ = bloodshot.draw_panel(mut v, "gutter", ui.Rect.new(X0 - 7.0, WY + 35.0, 1.0, WH - 35.0), bloodshot.PanelSpec { fill: ROW })
+    for i in 0..lines.len {
+        let n = "${first + i}"
+        write(mut v, mut stage, "no$i", n, 74.0 - n.len.to_f32() * 8.4, row(i.to_f32()) + 3.0, 14.0, CODE, if i.to_f32() == now { FAINT } else { ui.Color.srgb(75u8, 80u8, 89u8, 1.0) })
+        paint(film, t, dawn, mut v, mut stage, "ln$i", lines[i], X0, row(i.to_f32()))
+    }
+}
+
+priv fn caret(film: Film, t: u64, mut v: ui.View<bloodshot.PreviewMsg>, r: f32, c: f32) {
+    if (t / bloodshot.ms(1)) % 1000 < 640 {
+        let _ = bloodshot.draw_panel(mut v, "caret", ui.Rect.new(col(film, c) - 0.5, row(r) + 2.0, 1.7, LH - 4.0), bloodshot.PanelSpec { fill: UI })
+    }
+}
+
+/// Characters typed by `t` when the first lands at `from` ms and one follows every `every` ms.
+priv fn typed(t: u64, from: u64, every: u64, n: u64) -> u64 {
+    if !past(t, from) { return 0 }
+    std.num.min<u64>((t / bloodshot.ms(1) - from) / every + 1, n)
+}
+
+priv fn stroke(mut stage: bloodshot.Stage, x0: f32, y0: f32, x1: f32, y1: f32, w: f32, ink: ui.Color) {
+    let len = std.num.max<f32>(std.f32.sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0)), 0.001)
+    let (nx, ny) = ((y0 - y1) / len * w * 0.5, (x1 - x0) / len * w * 0.5)
+    let quad: [ui.canvas.Pt; 4] = [
+        ui.canvas.Pt { x: x0 + nx, y: y0 + ny }, ui.canvas.Pt { x: x1 + nx, y: y1 + ny },
+        ui.canvas.Pt { x: x1 - nx, y: y1 - ny }, ui.canvas.Pt { x: x0 - nx, y: y0 - ny },
+    ]
+    stage.fill_polygon(quad, ink, 1.0)
+}
+
+priv fn tick(mut stage: bloodshot.Stage, x: f32, y: f32) {
+    stroke(mut stage, x - 5.0, y, x - 1.4, y + 4.0, 2.0, GREEN)
+    stroke(mut stage, x - 1.8, y + 4.0, x + 6.0, y - 5.0, 2.0, GREEN)
+}
+
+priv fn play(mut stage: bloodshot.Stage, x: f32, y: f32, k: f32) {
+    let tri: [ui.canvas.Pt; 3] = [ui.canvas.Pt { x: x - 5.0 * k, y: y - 6.5 * k }, ui.canvas.Pt { x: x + 6.5 * k, y }, ui.canvas.Pt { x: x - 5.0 * k, y: y + 6.5 * k }]
+    stage.fill_polygon(tri, GREEN, 1.0)
+}
+
+priv fn wave(mut stage: bloodshot.Stage, x: f32, y: f32, w: f32) {
+    let n = (w / 3.0).to_u64()
+    for i in 0..n {
+        let a: f32 = if i % 2 == 0 { 0.0 } else { 3.0 }
+        stroke(mut stage, x + 3.0 * i.to_f32(), y + a, x + 3.0 * (i + 1).to_f32(), y + 3.0 - a, 1.6, ALARM)
+    }
+}
+
+/// The red line around whatever just happened.
+priv fn mark(mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, key: str, r: ui.Rect, u: f32) {
+    if u <= 0.002 { return }
+    let g = lerp(1.12, 1.0, u)
+    stage.layer_begin(v, bloodshot.gpu.LayerTransform { anchor_x: r.x + r.w * 0.5, anchor_y: r.y + r.h * 0.5, sx: g, sy: g, opacity: u })
+    frame(mut v, key, ui.Rect.new(r.x - 5.0, r.y - 5.0, r.w + 10.0, r.h + 10.0), 3.0)
+    stage.layer_end(v)
+}
+
+priv fn mark_code(film: Film, mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, key: str, r: f32, c: f32, n: f32, u: f32) {
+    mark(mut v, mut stage, key, ui.Rect.new(col(film, c), row(r) + 2.0, n * film.glyph, LH - 4.0), u)
+}
+
+/// Opens a popup's layer and draws its sheet; the caller adds the content and ends the layer.
+priv fn sheet(mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, key: str, r: ui.Rect, u: f32) {
+    mark(mut v, mut stage, "${key}_mark", r, u)
+    let g = lerp(0.97, 1.0, u)
+    stage.layer_begin(v, bloodshot.gpu.LayerTransform { anchor_x: r.x + r.w * 0.5, anchor_y: r.y, sx: g, sy: g, opacity: u })
+    let _ = bloodshot.draw_panel(mut v, key, r, bloodshot.PanelSpec { fill: SHEET, border: EDGE, border_w: 1.0 })
+}
+
+/// Opens the layer of a tool window that slides up from the bottom to `top`.
+priv fn drawer(mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, title: str, name: str, top: f32, u: f32) {
+    stage.layer_begin(v, bloodshot.gpu.LayerTransform { ty: (540.0 - top) * (1.0 - u) })
+    let _ = bloodshot.draw_panel(mut v, "drawer", ui.Rect.new(WX, top, WW, 540.0 - top), bloodshot.PanelSpec { fill: PAPER })
+    let _ = bloodshot.draw_panel(mut v, "drawer_edge", ui.Rect.new(WX, top, WW, 3.0), bloodshot.PanelSpec { fill: BLOOD })
+    write(mut v, mut stage, "drawer_title", title, WX + 14.0, top + 11.0, 14.5, SEMI, UI)
+    write(mut v, mut stage, "drawer_name", name, WX + 100.0, top + 11.0, 14.5, SANS, FAINT)
+}
+
+/// The mouse: waits at (x0, y0), arrives at (x1, y1) by `hit` ms and clicks.
+priv fn mouse(t: u64, mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, x0: f32, y0: f32, x1: f32, y1: f32, hit: u64, click: bool) {
+    let u = glide(t, hit - 620, 560)
+    let (x, y) = (lerp(x0, x1, u), lerp(y0, y1, u))
+    let press = if click { bloodshot.ramp(t, bloodshot.ms(hit - 40), bloodshot.ms(40)) * bloodshot.flash(t, bloodshot.ms(hit - 40), bloodshot.ms(260)) } else { 0.0 }
+    let k = 1.25 * (1.0 - 0.16 * press)
+    stage.layer_begin(v, bloodshot.gpu.LayerTransform { anchor_x: x, anchor_y: y, sx: k, sy: k })
+    for pass in 0..2 {
+        let (g, ink): (f32, ui.Color) = if pass == 0 { (1.3, UI) } else { (0.0, BLACK) }
+        let head: [ui.canvas.Pt; 3] = [ui.canvas.Pt { x: x - g, y: y - 2.0 * g }, ui.canvas.Pt { x: x + 11.5 + 2.0 * g, y: y + 11.5 + g }, ui.canvas.Pt { x: x - g, y: y + 16.5 + 2.0 * g }]
+        stage.fill_polygon(head, ink, 1.0)
+        stroke(mut stage, x + 4.4, y + 10.0, x + 8.2 + 0.4 * g, y + 18.6 + g, 3.2 + 2.0 * g, ink)
+    }
+    stage.layer_end(v)
+}
+
+// ── Scenes in the IDE. `at` is where the scene starts, in ms. ────────────────────────────────
+
+priv fn scene_color(film: Film, t: u64, at: u64, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    let all = cart()
+    editor(film, t, at + 750, mut v, mut stage, ["cart.blood"], 0, all[2..], 3, -1.0)
+    mark_code(film, mut v, mut stage, "hole", 13.0, 4.0, 27.0, arrive(t, at + 2500, 260))
+}
+
+priv fn scene_hover(film: Film, t: u64, at: u64, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    editor(film, t, 0, mut v, mut stage, ["checkout.blood"], 0, checkout(), 17, 5.0)
+    let (tx, ty) = (col(film, 27.5), row(5.6))
+    let u = arrive(t, at + 1480, 240)
+    if u > 0.002 {
+        let r = ui.Rect.new(212.0, row(6.0) + 8.0, 692.0, 118.0)
+        sheet(mut v, mut stage, "doc", r, u)
+        paint(film, t, 0, mut v, mut stage, "sig", "~kpub fn ~tLine~p.~ftotal~p(~aline~p: ~tLine~p) -> ~ku64 requires ~aline~p.~dqty~p > ~n0", r.x + 16.0, r.y + 12.0)
+        let _ = bloodshot.draw_panel(mut v, "doc_rule", ui.Rect.new(r.x + 14.0, r.y + 44.0, r.w - 28.0, 1.0), bloodshot.PanelSpec { fill: EDGE })
+        write(mut v, mut stage, "doc_text", "Price of the whole line, in cents.", r.x + 16.0, r.y + 54.0, 16.0, SANS, UI)
+        write(mut v, mut stage, "doc_ns", "shop.cart", r.x + 16.0, r.y + 84.0, 14.5, CODE, UI)
+        stage.layer_end(v)
+    }
+    mouse(t, mut v, mut stage, 820.0, 470.0, tx, ty, at + 1000, false)
+}
+
+priv fn scene_declaration(film: Film, t: u64, at: u64, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    let jump = at + 1750
+    if !past(t, jump) {
+        editor(film, t, 0, mut v, mut stage, ["checkout.blood"], 0, checkout(), 17, 5.0)
+        if past(t, at + 1000) {
+            let _ = bloodshot.draw_panel(mut v, "link", ui.Rect.new(col(film, 25.0), row(5.0) + 21.0, 5.0 * film.glyph, 1.6), bloodshot.PanelSpec { fill: LINK })
+        }
+        mark_code(film, mut v, mut stage, "use", 5.0, 25.0, 5.0, arrive(t, at + 1000, 240))
+    } else {
+        editor(film, t, 0, mut v, mut stage, ["checkout.blood", "cart.blood"], 1, cart(), 1, 10.0)
+        caret(film, t, mut v, 10.0, 12.0)
+        mark_code(film, mut v, mut stage, "decl", 10.0, 12.0, 5.0, arrive(t, jump + 60, 280))
+    }
+    let (mx, my) = (col(film, 27.5), row(5.6))
+    if !past(t, at + 1100) { mouse(t, mut v, mut stage, 700.0, 450.0, mx, my, at + 1000, false) }
+    else if !past(t, jump + 500) { mouse(t, mut v, mut stage, mx, my, mx, my, jump, true) }
+}
+
+priv fn scene_usages(film: Film, t: u64, at: u64, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    let all = cart()
+    editor(film, t, 0, mut v, mut stage, ["cart.blood"], 0, all[6..], 7, 4.0)
+    caret(film, t, mut v, 4.0, 12.0)
+    mark_code(film, mut v, mut stage, "def", 4.0, 12.0, 5.0, arrive(t, at + 500, 240))
+    let u = arrive(t, at + 1000, 340)
+    if u <= 0.002 { return }
+    let top: f32 = 330.0
+    drawer(mut v, mut stage, "Find", "total in Project Files", top, u)
+    let second = past(t, at + 2750)
+    let rows: Vec<str> = ["Usages in Project Files   2 results", "shop", "src", "checkout.blood   2 results"]
+    for i in 0..rows.len() {
+        let w = arrive(t, at + 1250 + 90 * i, 200)
+        write(mut v, mut stage, "u$i", rows[i], WX + 22.0 + 20.0 * i.to_f32(), top + 40.0 + 25.0 * i.to_f32(), 15.0, if i == 0 { SEMI } else { SANS }, ui.Color { a: w, ..UI })
+    }
+    let hits: Vec<str> = ["~n10  ~kfn ~fcents~p(x: ~tLine~p) -> ~ku64~p { x.~ftotal~p() }", "~n22  ~klet ~psubtotal = first.~ftotal~p() + second.~ftotal~p()"]
+    for i in 0..2 {
+        let y = top + 143.0 + 27.0 * i.to_f32()
+        if past(t, at + 1700 + 250 * i) {
+            if (i == 1) == second { let _ = bloodshot.draw_panel(mut v, "hit$i", ui.Rect.new(WX + 88.0, y - 1.0, 700.0, 25.0), bloodshot.PanelSpec { fill: PICK, radius: 4.0 }) }
+            paint(film, t, 0, mut v, mut stage, "h$i", hits[i], WX + 100.0, y)
+        }
+    }
+    stage.layer_end(v)
+}
+
+priv fn scene_symbol(film: Film, t: u64, at: u64, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    let jump = at + 2500
+    if past(t, jump) {
+        editor(film, t, 0, mut v, mut stage, ["checkout.blood", "cart.blood"], 1, cart(), 1, 3.0)
+        caret(film, t, mut v, 3.0, 11.0)
+        mark_code(film, mut v, mut stage, "sym", 3.0, 11.0, 4.0, arrive(t, jump + 60, 280))
+        return
+    }
+    editor(film, t, 0, mut v, mut stage, ["checkout.blood"], 0, checkout(), 17, 5.0)
+    let u = arrive(t, at + 500, 240)
+    if u <= 0.002 { return }
+    let r = ui.Rect.new(180.0, 172.0, 600.0, 230.0)
+    sheet(mut v, mut stage, "find", r, u)
+    let names: Vec<str> = ["All", "Classes", "Files", "Symbols", "Actions", "Text"]
+    let x = r.x + 20.0
+    for i in 0..names.len() {
+        let w = names[i].len.to_f32() * 8.6
+        if i == 3 { let _ = bloodshot.draw_panel(mut v, "seg", ui.Rect.new(x - 10.0, r.y + 11.0, w + 16.0, 28.0), bloodshot.PanelSpec { fill: ui.Color.srgb(37u8, 54u8, 92u8, 1.0), border: BUTTON, border_w: 1.0, radius: 6.0 }) }
+        write(mut v, mut stage, "seg$i", names[i], x, r.y + 16.0, 15.0, SANS, UI)
+        x += w + 28.0
+    }
+    let _ = bloodshot.draw_panel(mut v, "query", ui.Rect.new(r.x + 12.0, r.y + 52.0, r.w - 24.0, 40.0), bloodshot.PanelSpec { fill: PAPER, border: BUTTON, border_w: 2.0, radius: 5.0 })
+    let n = typed(t, at + 1000, 160, 4)
+    if n > 0 { write(mut v, mut stage, "typed", "Line"[..n], r.x + 28.0, r.y + 60.0, 19.0, SANS, UI) }
+    if past(t, at + 1660) {
+        let _ = bloodshot.draw_panel(mut v, "res", ui.Rect.new(r.x + 12.0, r.y + 104.0, r.w - 24.0, 34.0), bloodshot.PanelSpec { fill: PICK, radius: 5.0 })
+        let _ = bloodshot.draw_panel(mut v, "hit", ui.Rect.new(r.x + 25.0, r.y + 109.0, 36.0, 24.0), bloodshot.PanelSpec { fill: ui.Color.srgb(186u8, 151u8, 82u8, 1.0), radius: 3.0 })
+        write(mut v, mut stage, "res_a", "Line", r.x + 28.0, r.y + 110.0, 16.5, SANS, BLACK)
+        write(mut v, mut stage, "res_b", "cart.blood", r.x + 72.0, r.y + 110.0, 16.5, SANS, UI)
+        write(mut v, mut stage, "res_c", "shop", r.x + r.w - 66.0, r.y + 110.0, 16.5, SANS, UI)
+    }
+    stage.layer_end(v)
+}
+
+priv fn scene_completion(film: Film, t: u64, at: u64, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    let all = checkout()
+    let done = past(t, at + 3000)
+    let n = typed(t, at + 400, 110, 6)
+    let extra = typed(t, at + 2250, 220, 2)
+    let line = "    ~klet ~peach = ~a${"first"[..std.num.min<u64>(n, 5)]}~p${if n == 6 { "." } else { "" }}${if done { "~ftotal~p()" } else { "to"[..extra] }}"
+    let lines: Vec<str> = []
+    for i in 0..7 { lines.push(all[i].clone()) }
+    lines.push(line)
+    for i in 7..all.len() { lines.push(all[i].clone()) }
+    editor(film, t, 0, mut v, mut stage, ["checkout.blood"], 0, lines, 17, 7.0)
+    let end: f32 = if done { 28.0 } else { 15.0 + (n + extra).to_f32() }
+    caret(film, t, mut v, 7.0, end)
+    if done {
+        mark_code(film, mut v, mut stage, "put", 7.0, 21.0, 7.0, arrive(t, at + 3040, 240))
+        return
+    }
+    let u = arrive(t, at + 1250, 220)
+    if u <= 0.002 { return }
+    let names: Vec<str> = if extra == 2 { ["total"] } else { ["cents", "label", "price", "qty", "sku", "total", "clone"] }
+    let args: Vec<str> = if extra == 2 { ["(line: Line)"] } else { ["(x: Line)", "(line: Line)", "", "", "", "(line: Line)", ""] }
+    let kinds: Vec<str> = if extra == 2 { ["u64"] } else { ["u64", "str", "u64", "u64", "str", "u64", ""] }
+    let r = ui.Rect.new(col(film, 21.0) - 32.0, row(8.0) + 4.0, 350.0, names.len().to_f32() * 23.5 + 8.0)
+    sheet(mut v, mut stage, "list", r, u)
+    for i in 0..names.len() {
+        let y = r.y + 4.0 + 23.5 * i.to_f32()
+        if i == 0 { let _ = bloodshot.draw_panel(mut v, "pick", ui.Rect.new(r.x + 4.0, y, r.w - 8.0, 23.5), bloodshot.PanelSpec { fill: PICK, radius: 4.0 }) }
+        let field = args[i].len == 0 && kinds[i].len > 0
+        let dot = if field { KEYWORD } else { ALARM }
+        let _ = bloodshot.draw_panel(mut v, "dot$i", ui.Rect.new(r.x + 11.0, y + 5.0, 13.5, 13.5), bloodshot.PanelSpec { border: dot, border_w: 1.4, radius: 6.7 })
+        write(mut v, mut stage, "nm$i", names[i], r.x + 32.0, y + 1.6, CS, CODE, UI)
+        write(mut v, mut stage, "ar$i", args[i], r.x + 32.0 + names[i].len.to_f32() * film.glyph, y + 1.6, CS, CODE, FAINT)
+        write(mut v, mut stage, "kd$i", kinds[i], r.x + r.w - 46.0, y + 1.6, CS, CODE, FAINT)
+    }
+    stage.layer_end(v)
+}
+
+priv fn scene_errors(film: Film, t: u64, at: u64, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    let a = typed(t, at + 500, 220, 2)
+    let b = typed(t, at + 2750, 180, 2)
+    let body = "    ~ax~p${" +"[..a]}~n${" 1"[..b]}"
+    let lines: Vec<str> = ["~knamespace ~gshop.cart", "", "~kpub fn ~fgreet~p(~aname~p: ~kstr~p) -> ~kstr~p {", "    ~s\"welcome $$~aname~s\"", "~p}", "",
+        "~kpub fn ~fnext~p(~ax~p: ~ku64~p) -> ~ku64~p {", body, "~p}"]
+    editor(film, t, 0, mut v, mut stage, ["cart.blood"], 0, lines, 1, 7.0)
+    caret(film, t, mut v, 7.0, 5.0 + (a + b).to_f32())
+    let wrong = past(t, at + 1000) && b < 2
+    if wrong {
+        wave(mut stage, col(film, 7.0), row(7.0) + 20.0, 11.0)
+        let _ = bloodshot.draw_panel(mut v, "count", ui.Rect.new(866.0, 160.0, 14.0, 14.0), bloodshot.PanelSpec { fill: ALARM, radius: 7.0 })
+        write(mut v, mut stage, "count_n", "1", 886.0, 158.0, 14.5, SANS, UI)
+    } else {
+        tick(mut stage, 892.0, 167.0)
+    }
+    let u = arrive(t, at + 1150, 300) * (1.0 - glide(t, at + 3000, 360))
+    if u > 0.002 {
+        drawer(mut v, mut stage, "Problems", "File  1", 420.0, u)
+        let _ = bloodshot.draw_panel(mut v, "bad", ui.Rect.new(WX + 34.0, 466.0, 16.0, 16.0), bloodshot.PanelSpec { fill: ALARM, radius: 8.0 })
+        write(mut v, mut stage, "bang", "!", WX + 39.8, 464.6, 14.0, SEMI, BLACK)
+        write(mut v, mut stage, "why", "expected right operand after `+`", WX + 60.0, 462.0, 18.5, SANS, UI)
+        write(mut v, mut stage, "why_at", ":8", WX + 350.0, 462.0, 18.5, SANS, FAINT)
+        stage.layer_end(v)
+    }
+    if wrong { mark_code(film, mut v, mut stage, "err", 7.0, 4.0, 4.0, arrive(t, at + 1000, 240)) }
+    if b == 2 { mark_code(film, mut v, mut stage, "fix", 7.0, 4.0, 5.0, 1.0) }
+}
+
+priv fn scene_extract(film: Film, t: u64, at: u64, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    let all = checkout()
+    let cut = past(t, at + 1500)
+    let n = typed(t, at + 2400, 130, 5)
+    let name = if n == 0 { "extracted" } else { "goods"[..n] }
+    let lines: Vec<str> = []
+    for i in 4..all.len() { lines.push(all[i].clone()) }
+    if cut {
+        lines[1] = "    ~klet ~psubtotal = ~f$name~p(~afirst~p, ~asecond~p)"
+        lines.push("")
+        lines.push("~kfn ~f$name~p(~afirst~p: ~tLine~p, ~asecond~p: ~tLine~p) -> ~ku64~p {")
+        lines.push("    ~afirst~p.~ftotal~p() + ~asecond~p.~ftotal~p()")
+        lines.push("~p}")
+    }
+    editor(film, t, 0, mut v, mut stage, ["checkout.blood"], 0, lines, 21, if cut { 12.0 } else { 1.0 })
+    let sel = glide(t, at + 450, 550)
+    if !cut && sel > 0.01 {
+        // The selection goes under the text, so it is drawn with the line again on top.
+        stage.layer_begin(v, bloodshot.gpu.LayerTransform.identity())
+        let _ = bloodshot.draw_panel(mut v, "sel", ui.Rect.new(col(film, 19.0), row(1.0), 30.0 * film.glyph * sel, LH), bloodshot.PanelSpec { fill: PICK })
+        paint(film, t, 0, mut v, mut stage, "sel_text", "~afirst~p.~ftotal~p() + ~asecond~p.~ftotal~p()", col(film, 19.0), row(1.0))
+        stage.layer_end(v)
+    }
+    if cut {
+        let u = arrive(t, at + 1540, 260)
+        mark_code(film, mut v, mut stage, "call", 1.0, 19.0, name.len.to_f32() + 15.0, u)
+        mark(mut v, mut stage, "fresh", ui.Rect.new(col(film, 0.0), row(12.0) + 1.0, 53.0 * film.glyph, 3.0 * LH - 4.0), arrive(t, at + 1700, 260))
+        caret(film, t, mut v, 12.0, 3.0 + name.len.to_f32())
+    }
+}
+
+priv fn swapped(film: Film, t: u64, at: u64, mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, key: str, r: f32, c: f32, text: str) {
+    let pose = bloodshot.gpu.LayerTransform { ty: -7.0 * (1.0 - arrive(t, at, 260)) }
+    stage.layer_begin(v, pose)
+    let _ = bloodshot.draw_panel(mut v, "${key}_bg", ui.Rect.new(col(film, c) - 3.0, row(r) - 1.0, text.len.to_f32() * film.glyph + 6.0, LH + 2.0), bloodshot.PanelSpec { fill: INK, radius: 6.0 })
+    stage.layer_end(v)
+    stage.layer_begin(v, pose)
+    write(mut v, mut stage, key, text, col(film, c), row(r) + 1.8, CS, CODE, BLACK)
+    stage.layer_end(v)
+}
+
+priv fn scene_rename(film: Film, t: u64, at: u64, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    let n = typed(t, at + 1000, 150, 4)
+    let done = past(t, at + 2000)
+    let field = if n == 0 { "x" } else { "left"[..n] }
+    let lines: Vec<str> = ["~knamespace ~gshop.map", "", "~kpub struct ~tPoint~p { ~d$field~p: ~ku64~p }", "", "~kpub fn ~fshow~p(~ax~p: ~ku64~p) -> ~kstr~p {",
+        if done { "    ~klet ~pp = ~tPoint~p { ~dleft~p: ~ax~p }" } else { "    ~klet ~pp = ~tPoint~p { ~ax~p }" },
+        if done { "    ~s\"at $${~pp.~dleft~s}\"" } else { "    ~s\"at $${~pp.~dx~s}\"" }, "~p}"]
+    editor(film, t, 0, mut v, mut stage, ["map.blood"], 0, lines, 1, 2.0)
+    if !done {
+        caret(film, t, mut v, 2.0, 19.0 + field.len.to_f32())
+        mark_code(film, mut v, mut stage, "box", 2.0, 19.0, field.len.to_f32(), arrive(t, at + 500, 240))
+    } else {
+        swapped(film, t, at + 2000, mut v, mut stage, "n0", 2.0, 19.0, "left")
+        swapped(film, t, at + 2000, mut v, mut stage, "n1", 5.0, 20.0, "left:")
+        swapped(film, t, at + 2000, mut v, mut stage, "n2", 6.0, 12.0, "left")
+    }
+}
+
+priv fn scene_delete(film: Film, t: u64, at: u64, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    editor(film, t, 0, mut v, mut stage, ["checkout.blood"], 0, checkout(), 17, 0.0)
+    caret(film, t, mut v, 0.0, 7.0)
+    mark_code(film, mut v, mut stage, "it", 0.0, 7.0, 8.0, arrive(t, at + 500, 240))
+    let u = arrive(t, at + 1250, 240)
+    if u <= 0.002 { return }
+    let r = ui.Rect.new(270.0, 212.0, 560.0, 236.0)
+    sheet(mut v, mut stage, "dlg", r, u)
+    let tri: [ui.canvas.Pt; 3] = [ui.canvas.Pt { x: r.x + 42.0, y: r.y + 22.0 }, ui.canvas.Pt { x: r.x + 62.0, y: r.y + 56.0 }, ui.canvas.Pt { x: r.x + 22.0, y: r.y + 56.0 }]
+    stage.fill_polygon(tri, SUN, 1.0)
+    write(mut v, mut stage, "bang", "!", r.x + 39.2, r.y + 31.0, 18.0, SEMI, BLACK)
+    write(mut v, mut stage, "d0", "Safe Delete (Blood)", r.x + 82.0, r.y + 20.0, 17.5, SEMI, UI)
+    write(mut v, mut stage, "d1", "Safe Delete refused: the declaration was not deleted.", r.x + 82.0, r.y + 48.0, 16.0, SANS, UI)
+    for i in 0..2 {
+        let y = r.y + 88.0 + 44.0 * i.to_f32()
+        write(mut v, mut stage, "e$i", if i == 0 { "`shipping` is referenced at checkout.blood:23" } else { "`shipping` is referenced at checkout.blood:34" }, r.x + 82.0, y, 16.0, SANS, UI)
+        write(mut v, mut stage, "g$i", "(`shipping`); it cannot be safely deleted.", r.x + 82.0, y + 20.0, 16.0, SANS, UI)
+    }
+    let _ = bloodshot.draw_panel(mut v, "ok", ui.Rect.new(r.x + r.w - 96.0, r.y + r.h - 44.0, 80.0, 30.0), bloodshot.PanelSpec { fill: BUTTON, radius: 5.0 })
+    write(mut v, mut stage, "ok_t", "OK", r.x + r.w - 67.0, r.y + r.h - 39.0, 15.5, SEMI, UI)
+    stage.layer_end(v)
+}
+
+priv fn input(mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, key: str, name: str, text: str, y: f32, hot: bool) {
+    write(mut v, mut stage, "${key}_l", name, 330.0, y + 6.0, 16.0, SANS, UI)
+    let _ = bloodshot.draw_panel(mut v, key, ui.Rect.new(470.0, y, 330.0, 32.0), bloodshot.PanelSpec { fill: PAPER, border: if hot { BUTTON } else { EDGE }, border_w: if hot { 2.0 } else { 1.0 }, radius: 5.0 })
+    write(mut v, mut stage, "${key}_t", text, 482.0, y + 6.0, 16.0, SANS, UI)
+}
+
+priv fn scene_project(film: Film, t: u64, at: u64, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    editor(film, t, 0, mut v, mut stage, ["cart.blood"], 0, cart(), 1, -1.0)
+    let u = arrive(t, at + 200, 260)
+    if u <= 0.002 { return }
+    let r = ui.Rect.new(110.0, 138.0, 740.0, 388.0)
+    sheet(mut v, mut stage, "np", r, u)
+    write(mut v, mut stage, "np_t", "New Project", 440.0, 148.0, 16.5, SEMI, UI)
+    let _ = bloodshot.draw_panel(mut v, "np_side", ui.Rect.new(300.0, 180.0, 1.0, 346.0), bloodshot.PanelSpec { fill: EDGE })
+    let langs: Vec<str> = ["Java", "Kotlin", "Groovy", "Empty Project", "Blood"]
+    for i in 0..langs.len() {
+        let y = 194.0 + 34.0 * i.to_f32()
+        if i == 4 { let _ = bloodshot.draw_panel(mut v, "np_pick", ui.Rect.new(120.0, y - 4.0, 170.0, 31.0), bloodshot.PanelSpec { fill: PICK, radius: 5.0 }) }
+        write(mut v, mut stage, "np$i", langs[i], if i == 4 { 156.0 } else { 134.0 }, y, 16.5, SANS, UI)
+    }
+    stage.image(ICON, ui.Rect.new(131.0, 332.0, 18.0, 18.0), 1.0)
+    let n = typed(t, at + 700, 150, 4)
+    let name = if n == 0 { "untitled" } else { "shop"[..n] }
+    input(mut v, mut stage, "f_name", "Name:", name, 200.0, true)
+    input(mut v, mut stage, "f_loc", "Location:", "~/IdeaProjects", 254.0, false)
+    write(mut v, mut stage, "f_hint", "Project will be created in: ~/IdeaProjects/$name", 470.0, 291.0, 13.5, SANS, FAINT)
+    let kind: u64 = if past(t, at + 2750) { 2 } else if past(t, at + 2000) { 1 } else { 0 }
+    write(mut v, mut stage, "f_tpl", "Template:", 330.0, 336.0, 16.0, SANS, UI)
+    let _ = bloodshot.draw_panel(mut v, "tpl", ui.Rect.new(470.0, 330.0, 330.0, 32.0), bloodshot.PanelSpec { fill: PAPER, border: EDGE, border_w: 1.0, radius: 5.0 })
+    let _ = bloodshot.draw_panel(mut v, "tpl_on", ui.Rect.new(470.0 + 110.0 * kind.to_f32(), 330.0, 110.0, 32.0), bloodshot.PanelSpec { fill: EDGE, border: FAINT, border_w: 1.0, radius: 5.0 })
+    let kinds: Vec<str> = ["Application", "Library", "Workspace"]
+    let pads: Vec<f32> = [14.0, 30.0, 16.0]
+    for i in 0..3 { write(mut v, mut stage, "k$i", kinds[i], 470.0 + 110.0 * i.to_f32() + pads[i], 336.0, 15.5, SANS, UI) }
+    // A workspace has no package name, so the row goes away.
+    if kind < 2 { input(mut v, mut stage, "f_pkg", "Package name:", name, 384.0, false) }
+    stage.layer_end(v)
+    if past(t, at + 1350) {
+        if past(t, at + 2130) { mouse(t, mut v, mut stage, 638.0, 350.0, 748.0, 350.0, at + 2750, true) } else { mouse(t, mut v, mut stage, 760.0, 470.0, 638.0, 350.0, at + 2000, true) }
+    }
+}
+
+priv fn scene_run(film: Film, t: u64, at: u64, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    let lines: Vec<str> = ["~knamespace ~gshop.cart", "",
+        "~kpub fn ~fmain~p() ~kneeds~p { ~gstd.sys~p.~tStdio~p } ~kfails~p { ~gstd.sys~p.~tIoError~p } {",
+        "    ~klet ~ptea = ~tLine~p { ~dsku~p: ~s\"green tea\"~p, ~dprice~p: ~n1250~p, ~dqty~p: ~n2~p }",
+        "    ~klet ~pmug = ~tLine~p { ~dsku~p: ~s\"mug\"~p, ~dprice~p: ~n1800~p }",
+        "    ~gstd.sys~p.~tStdio~p.~fwrite_out~p(~s\"$${~fcheckout~p(tea, mug)~s}\\n\"~p)?", "~p}"]
+    editor(film, t, 0, mut v, mut stage, ["main.blood"], 0, lines, 1, 2.0)
+    let px: f32 = 86.0
+    let py = row(2.0) + 12.0
+    play(mut stage, px, py, 1.0)
+    mark(mut v, mut stage, "go", ui.Rect.new(px - 9.0, py - 10.0, 20.0, 20.0), arrive(t, at + 400, 240))
+    let menu = arrive(t, at + 1000, 180)
+    if menu > 0.002 && !past(t, at + 1800) {
+        let r = ui.Rect.new(96.0, py + 14.0, 250.0, 38.0)
+        sheet(mut v, mut stage, "menu", r, menu)
+        let _ = bloodshot.draw_panel(mut v, "menu_on", ui.Rect.new(r.x + 4.0, r.y + 4.0, r.w - 8.0, 30.0), bloodshot.PanelSpec { fill: PICK, radius: 4.0 })
+        play(mut stage, r.x + 22.0, r.y + 19.0, 0.9)
+        write(mut v, mut stage, "menu_t", "Run 'shop.cart.main'", r.x + 40.0, r.y + 9.0, 16.0, SANS, UI)
+        stage.layer_end(v)
+    }
+    let u = arrive(t, at + 1800, 300)
+    if u > 0.002 {
+        drawer(mut v, mut stage, "Run", "shop.cart.main", 360.0, u)
+        if past(t, at + 2050) { write(mut v, mut stage, "o0", "blood run shop.cart.main", WX + 22.0, 402.0, CS, CODE, FAINT) }
+        if past(t, at + 2500) { write(mut v, mut stage, "o1", "2 x green tea: 4799 cents, awaiting payment", WX + 22.0, 432.0, CS + 2.0, CODE, UI) }
+        if past(t, at + 2750) { write(mut v, mut stage, "o2", "Process finished with exit code 0", WX + 22.0, 476.0, CS, CODE, FAINT) }
+        stage.layer_end(v)
+        mark(mut v, mut stage, "out", ui.Rect.new(WX + 20.0, 433.0, 43.0 * film.glyph * (CS + 2.0) / CS, 25.0), arrive(t, at + 2560, 240))
+    }
+    if past(t, at + 1130) {
+        if !past(t, at + 2200) { mouse(t, mut v, mut stage, px, py, 180.0, py + 34.0, at + 1750, true) }
+    } else { mouse(t, mut v, mut stage, 500.0, 460.0, px, py, at + 1000, true) }
+}
+
+priv fn scene_tests(film: Film, t: u64, at: u64, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    let lines: Vec<str> = ["~ktest ~s\"free shipping over the threshold\"~p {", "    ~kassert ~fshipping~p(~n9000~p) == ~n0", "~p}", "",
+        "~ktest ~s\"a line shows its quantity\"~p {", "    ~klet ~pline = ~tLine~p { ~dsku~p: ~s\"mug\"~p, ~dprice~p: ~n1800~p, ~dqty~p: ~n3~p }",
+        "    ~kassert ~pline.~flabel~p() == ~s\"3 x mugs\"", "~p}"]
+    editor(film, t, 0, mut v, mut stage, ["checkout_tests.blood"], 0, lines, 3, -1.0)
+    let done = past(t, at + 1500)
+    if done { tick(mut stage, 86.0, row(0.0) + 12.0) } else { play(mut stage, 86.0, row(0.0) + 12.0, 1.0) }
+    if done {
+        let _ = bloodshot.draw_panel(mut v, "fail", ui.Rect.new(79.0, row(4.0) + 5.0, 14.0, 14.0), bloodshot.PanelSpec { fill: ALARM, radius: 7.0 })
+        write(mut v, mut stage, "fail_t", "!", 84.0, row(4.0) + 2.6, 13.5, SEMI, BLACK)
+    } else { play(mut stage, 86.0, row(4.0) + 12.0, 1.0) }
+    let u = arrive(t, at + 750, 320)
+    if u <= 0.002 { return }
+    let top: f32 = 358.0
+    drawer(mut v, mut stage, "Run", "Tests in src/checkout_tests.blood", top, u)
+    if done {
+        let names: Vec<str> = ["a line shows its quantity", "free shipping over the threshold", "small orders pay for shipping", "total of a line"]
+        for i in 0..names.len() {
+            if !past(t, at + 1500 + 70 * i) { continue }
+            let y = top + 44.0 + 30.0 * i.to_f32()
+            if i == 0 {
+                let _ = bloodshot.draw_panel(mut v, "sel", ui.Rect.new(WX + 10.0, y - 3.0, 330.0, 29.0), bloodshot.PanelSpec { fill: PICK, radius: 4.0 })
+                let _ = bloodshot.draw_panel(mut v, "x0", ui.Rect.new(WX + 18.0, y + 3.5, 16.0, 16.0), bloodshot.PanelSpec { fill: SUN, radius: 8.0 })
+                stroke(mut stage, WX + 23.0, y + 8.5, WX + 29.0, y + 14.5, 1.8, BLACK)
+                stroke(mut stage, WX + 29.0, y + 8.5, WX + 23.0, y + 14.5, 1.8, BLACK)
+            } else { tick(mut stage, WX + 26.0, y + 11.5) }
+            write(mut v, mut stage, "tn$i", names[i], WX + 44.0, y, 16.0, SANS, UI)
+        }
+        let x = WX + 372.0
+        write(mut v, mut stage, "sum_a", "1 test failed,", x, top + 41.0, 16.0, SEMI, ALARM)
+        write(mut v, mut stage, "sum_b", "3 passed", x + 108.0, top + 41.0, 16.0, SANS, UI)
+        if past(t, at + 2000) {
+            paint(film, t, 0, mut v, mut stage, "q0", "~pExpected :~r\"3 x mugs\"", x, top + 72.0)
+            paint(film, t, 0, mut v, mut stage, "q1", "~pActual   :~r\"3 x mug\"", x, top + 97.0)
+            paint(film, t, 0, mut v, mut stage, "q2", "~rat ~lsrc/checkout_tests.blood:9", x, top + 132.0)
+        }
+    }
+    stage.layer_end(v)
+    mark(mut v, mut stage, "why", ui.Rect.new(WX + 372.0, top + 74.0, 22.0 * film.glyph, 47.0), arrive(t, at + 2060, 260))
+}
+
+// ── Blood ────────────────────────────────────────────────────────────────────────────────────
+
+priv const DEEP: ui.Color = ui.Color.srgb(170u8, 24u8, 32u8, 1.0)
+
+/// A steady pseudo-random number in 0..1 for `n`.
+priv fn chance(n: u64) -> f32 {
+    let x = (n.wrapping_add(11u64)).wrapping_mul(0x9E3779B97F4A7C15u64)
+    let y = (x ^ (x >> 29)).wrapping_mul(0xBF58476D1CE4E5B9u64)
+    ((y ^ (y >> 32)) % 10007u64).to_f32() / 10007.0
+}
+
+priv fn dot(mut stage: bloodshot.Stage, x: f32, y: f32, r: f32, ink: ui.Color) {
+    if r < 0.15 { return }
+    let pts: Vec<ui.canvas.Pt> = []
+    let n = std.num.clamp<u64>((r * 2.6).to_u64(), 14, 52)
+    for i in 0..n {
+        let a = i.to_f32() * 2.0 * std.f32.PI / n.to_f32()
+        pts.push(ui.canvas.Pt { x: x + r * std.f32.cos(a), y: y + r * std.f32.sin(a) })
+    }
+    stage.fill_polygon(pts, ink, 1.0)
+}
+
+/// A teardrop: its point at (`x`, `top`), its round body of radius `r` below.
+priv fn tear(mut stage: bloodshot.Stage, x: f32, top: f32, r: f32, ink: ui.Color) {
+    let cy = top + 2.1 * r
+    let tip: [ui.canvas.Pt; 3] = [ui.canvas.Pt { x, y: top }, ui.canvas.Pt { x: x + 0.88 * r, y: cy - 0.46 * r }, ui.canvas.Pt { x: x - 0.88 * r, y: cy - 0.46 * r }]
+    stage.fill_polygon(tip, ink, 1.0)
+    dot(mut stage, x, cy, r, ink)
+}
+
+/// A run of blood from `y0` down to a round end at `y1`.
+priv fn run(mut stage: bloodshot.Stage, x: f32, y0: f32, y1: f32, w: f32, ink: ui.Color) {
+    if y1 <= y0 { return }
+    stroke(mut stage, x, y0, x, y1, w, ink)
+    dot(mut stage, x, y1, w * 0.56, ink)
+}
+
+/// Droplets thrown from (`x`, `y`) at `hit` ms. They fly, fall and shrink away.
+priv fn splat(t: u64, hit: u64, v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, x: f32, y: f32, size: f32, seed: u64) {
+    if !past(t, hit) || past(t, hit + 800) { return }
+    let s = bloodshot.secs(t - bloodshot.ms(hit))
+    stage.layer_begin(v, bloodshot.gpu.LayerTransform.identity())
+    for i in 0..14 {
+        let k = seed * 97 + i * 5
+        let a = std.f32.PI * (1.02 + 0.96 * chance(k))
+        let speed = (150.0 + 260.0 * chance(k + 1)) * size
+        let px = x + std.f32.cos(a) * speed * s
+        let py = y + std.f32.sin(a) * speed * s + 620.0 * s * s
+        let r = (2.2 + 4.2 * chance(k + 2)) * size * (1.0 - s / 0.8)
+        dot(mut stage, px, py, r, if i % 3 == 0 { DEEP } else { BLOOD })
+    }
+    stage.layer_end(v)
+}
+
+/// A curtain of blood that covers the cut at `cut` ms and runs off below.
+priv fn curtain(t: u64, cut: u64, v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage) {
+    if !past(t, cut - 320) || past(t, cut + 480) { return }
+    stage.layer_begin(v, bloodshot.gpu.LayerTransform.identity())
+    for i in 0..17 {
+        let c = chance(i * 7 + cut)
+        let a = bloodshot.ramp(t, bloodshot.ms(cut - 320 + (90.0 * c).to_u64()), bloodshot.ms(220))
+        let b = bloodshot.ramp(t, bloodshot.ms(cut + 20 + (130.0 * c).to_u64()), bloodshot.ms(320))
+        let front = lerp(-60.0, 610.0, a * a)
+        let tail = lerp(-60.0, 620.0, b * b)
+        let x = 60.0 * i.to_f32()
+        if front > tail {
+            stroke(mut stage, x, tail, x, front, 62.0, DEEP)
+            dot(mut stage, x, front, 31.0, DEEP)
+            if b > 0.0 { dot(mut stage, x, tail, 31.0, DEEP) }
+        }
+    }
+    stage.layer_end(v)
+}
+
+/// Blood hanging from the top edge of the frame, from `x0` to the right.
+priv fn fringe(t: u64, from: u64, x0: f32, deep: f32, v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage) {
+    stage.layer_begin(v, bloodshot.gpu.LayerTransform.identity())
+    let n = ((980.0 - x0) / 22.0).to_u64()
+    for i in 0..n {
+        let c = chance(i * 13 + 5)
+        let grow = arrive(t, from, 500) * 0.55 + 0.45 * bloodshot.ramp(t, bloodshot.ms(from), bloodshot.ms(4500))
+        run(mut stage, x0 + 22.0 * i.to_f32(), -20.0, (6.0 + deep * c * c) * grow, 24.0 - 9.0 * c, DEEP)
+    }
+    stage.layer_end(v)
+}
+
+/// The name bleeds from its letters: `x0` is its left edge, `step` one letter, `base` the baseline.
+priv fn bleeding(t: u64, from: u64, x0: f32, step: f32, base: f32, v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage) {
+    if !past(t, from) { return }
+    stage.layer_begin(v, bloodshot.gpu.LayerTransform.identity())
+    for i in 0..10 {
+        // The two feet of the n leave its middle empty.
+        let x = x0 + step * (i.to_f32() + if i == 7 { 0.22 } else { 0.5 })
+        let c = chance(i * 3 + 2)
+        let u = bloodshot.ease_at(bloodshot.Ease.CubicInOut, bloodshot.ramp(t, bloodshot.ms(from + (700.0 * c).to_u64()), bloodshot.ms(1500)))
+        if u > 0.01 { run(mut stage, x, base - 5.0, base + (12.0 + 34.0 * chance(i + 40)) * u, 7.0 + 3.0 * c, BLOOD) }
+    }
+    stage.layer_end(v)
+}
+
+/// True while something frightens the drop, or the program runs: the heart then beats twice as fast.
+priv fn racing(at_ms: u64) -> bool {
+    if at_ms < SHOTS || at_ms >= ALSO { return false }
+    let i = (at_ms - SHOTS) / SHOT
+    let x = (at_ms - SHOTS) % SHOT
+    match i {
+        6 => x >= 1000 && x < 2930
+        7 => x >= 1000 && x < 2400
+        9 => x >= 500 && x < 2500
+        11 => x >= 1750
+        12 => x >= 1500
+        _ => false
+    }
+}
+
+/// Hearts beat on the half seconds between whole ones, and on the whole ones too while racing.
+priv fn beats_at(k: u64) -> bool { k % 2 == 1 || racing(500 * k) }
+
+priv fn bump(d: f32, at: f32, width: f32) -> f32 {
+    let q = (d - at) / width
+    if q.abs() > 4.0 { 0.0 } else { std.f32.exp(-0.5 * q * q) }
+}
+
+/// The height of an electrocardiogram at `at_ms`: P, the QRS spike and T around every beat.
+priv fn cardiogram(at_ms: f32) -> f32 {
+    let near = (at_ms / 500.0).to_u64()
+    let sum: f32 = 0.0
+    for n in 0..3 {
+        let k = near + n
+        if k == 0 { continue }
+        if !beats_at(k - 1) { continue }
+        let d = (at_ms - 500.0 * (k - 1).to_f32()) / 1000.0
+        sum += 2.4 * bump(d, -0.15, 0.022) - 2.6 * bump(d, -0.030, 0.009) + 17.5 * bump(d, 0.0, 0.0105) - 6.5 * bump(d, 0.030, 0.010) + 4.2 * bump(d, 0.21, 0.035)
+    }
+    sum
+}
+
+/// A heart monitor. A bright point sweeps the frame every four seconds and writes the trace where it
+/// passes. What it wrote stays in place and fades until the gap ahead of the point wipes it.
+priv fn vein(t: u64, v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage) {
+    let y: f32 = 109.0
+    let sweep: f32 = 4000.0
+    let gap: f32 = 26.0
+    let now = (t.to_f64() / 1_000_000.0).to_f32()
+    let head = WW * ((t / 1000) % 4_000_000).to_f32() / 4_000_000.0
+    stage.layer_begin(v, bloodshot.gpu.LayerTransform.identity())
+    let old = ui.Color.srgb(112u8, 30u8, 33u8, 1.0)
+    let step: f32 = 2.0
+    for i in 0..440 {
+        let a = step * i.to_f32()
+        let b = a + step
+        if b > head && a < head + gap { continue }
+        // How long ago the point was here.
+        let age = if a < head { head - a } else { head - a + WW }
+        let ta = now - age / WW * sweep
+        if ta < 0.0 { continue }
+        let y0 = y - cardiogram(ta)
+        let y1 = y - cardiogram(ta + step / WW * sweep)
+        let lean = (y1 - y0) * 0.12
+        stroke(mut stage, WX + a - 0.35, y0 - lean, WX + b + 0.35, y1 + lean, 2.8, bloodshot.mix_color(BLOOD, old, ui.clamp01(age / WW * 1.15)))
+    }
+    let hy = y - cardiogram(now)
+    dot(mut stage, WX + head, hy, 6.5, ui.Color { a: 0.35, ..BLOOD })
+    dot(mut stage, WX + head, hy, 3.4, INK)
+    stage.layer_end(v)
+}
+
+/// Moods of the drop: 0 calm, 1 happy, 2 scared.
+priv fn face(t: u64, mut stage: bloodshot.Stage, x: f32, cy: f32, r: f32, lx: f32, ly: f32, mood: u64) {
+    let blink = (t / bloodshot.ms(1)) % 2700 < 110
+    for side in 0..2 {
+        let ex = x + if side == 0 { -0.37 * r } else { 0.37 * r }
+        let ey = cy - 0.08 * r
+        if mood == 1 || blink {
+            let lift = if mood == 1 { 0.24 * r } else { 0.0 }
+            stroke(mut stage, ex - 0.22 * r, ey + 0.06 * r, ex, ey - lift + 0.06 * r, 0.12 * r, INK)
+            stroke(mut stage, ex, ey - lift + 0.06 * r, ex + 0.22 * r, ey + 0.06 * r, 0.12 * r, INK)
+        } else {
+            let big = if mood == 2 { 0.36 * r } else { 0.29 * r }
+            dot(mut stage, ex, ey, big, INK)
+            dot(mut stage, ex + lx * 0.13 * r, ey + ly * 0.13 * r, if mood == 2 { 0.11 * r } else { 0.16 * r }, BLACK)
+        }
+    }
+    let my = cy + 0.48 * r
+    if mood == 2 {
+        dot(mut stage, x, my + 0.04 * r, 0.15 * r, BLACK)
+    } else {
+        let w = if mood == 1 { 0.3 * r } else { 0.19 * r }
+        stroke(mut stage, x - w, my - 0.08 * r, x, my + 0.09 * r, 0.1 * r, INK)
+        stroke(mut stage, x, my + 0.09 * r, x + w, my - 0.08 * r, 0.1 * r, INK)
+    }
+}
+
+/// The drop that hangs from the bloodline, looks at (`fx`, `fy`) and has opinions.
+priv fn drop(t: u64, v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, x: f32, r: f32, swing: f32, fx: f32, fy: f32, mood: u64, ink: ui.Color, patch: bool) {
+    if r < 0.5 { return }
+    let s = bloodshot.secs(t)
+    let shake: f32 = if mood == 2 { 1.6 * std.f32.sin(s * 15.0) } else { 0.0 }
+    let beat = bloodshot.flash(t, t - t % bloodshot.ms(500), bloodshot.ms(300))
+    let top: f32 = 109.0
+    let cy = top + 2.1 * r
+    let len = std.num.max<f32>(std.f32.sqrt((fx - x) * (fx - x) + (fy - cy) * (fy - cy)), 1.0)
+    stage.layer_begin(v, bloodshot.gpu.LayerTransform { anchor_x: x, anchor_y: top, rotate_deg: swing + 5.0 * std.f32.sin(s * 3.1), sx: 1.0 + 0.07 * beat, sy: 1.0 - 0.05 * beat })
+    let bx = x + shake
+    tear(mut stage, bx, top - 1.0, r, ink)
+    face(t, mut stage, bx, cy, r, (fx - x) / len, (fy - cy) / len, mood)
+    if patch {
+        stroke(mut stage, bx + 0.12 * r, cy - 0.95 * r, bx + 0.8 * r, cy - 0.42 * r, 0.3 * r, INK)
+        stroke(mut stage, bx + 0.72 * r, cy - 0.98 * r, bx + 0.2 * r, cy - 0.38 * r, 0.3 * r, INK)
+        dot(mut stage, bx + 0.46 * r, cy - 0.68 * r, 0.08 * r, KEYWORD)
+    }
+    stage.layer_end(v)
+}
+
+/// What the drop does in feature `i`, which starts at `at` ms, and what splashes there.
+priv fn company(film: Film, t: u64, i: u64, at: u64, v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage) {
+    let spots: [f32; 13] = [650.0, 720.0, 760.0, 744.0, 850.0, 740.0, 648.0, 756.0, 640.0, 862.0, 884.0, 648.0, 744.0]
+    let from = if i == 0 { 60.0 } else { spots[i - 1] }
+    let u = glide(t, at + 60, 640)
+    let x = lerp(from, spots[i], u)
+    let dir: f32 = if spots[i] > from { 1.0 } else { -1.0 }
+    let swing = dir * 24.0 * std.f32.sin(u * std.f32.PI) - dir * 14.0 * std.f32.sin(bloodshot.ramp(t, bloodshot.ms(at + 500), bloodshot.ms(500)) * std.f32.PI)
+    let calm: u64 = 0
+    let mood: u64 = match i {
+        2 => if past(t, at + 1750) { 1 } else { 0 }
+        3 => if past(t, at + 1700) { 1 } else { 0 }
+        4 => if past(t, at + 2500) { 1 } else { 0 }
+        5 => if past(t, at + 3000) { 1 } else { 0 }
+        6 => if past(t, at + 2930) { 1 } else if past(t, at + 1000) { 2 } else { 0 }
+        7 => if past(t, at + 2400) { 1 } else if past(t, at + 1000) { 2 } else { 0 }
+        8 => if past(t, at + 2000) { 1 } else { 0 }
+        9 => if past(t, at + 2500) { 1 } else if past(t, at + 500) { 2 } else { 0 }
+        10 => if past(t, at + 2750) { 1 } else { 0 }
+        11 => if past(t, at + 2500) { 1 } else { 0 }
+        12 => if past(t, at + 1500) { 2 } else { 0 }
+        _ => calm
+    }
+    let (fx, fy): (f32, f32) = match i {
+        0 => (260.0, 460.0), 1 => (520.0, 330.0), 2 => if past(t, at + 1750) { (250.0, 400.0) } else { (370.0, 290.0) }
+        3 => (330.0, 470.0), 4 => (470.0, 260.0), 5 => (340.0, 360.0), 6 => (150.0, 335.0)
+        7 => if past(t, at + 1500) { (300.0, 470.0) } else { (400.0, 190.0) }
+        8 => (310.0, 216.0), 9 => (300.0, 170.0), 10 => (640.0, 350.0), 11 => (250.0, 440.0), _ => (520.0, 440.0)
+    }
+    let ink = BLOOD
+    if i == 0 && past(t, at + 750) && !past(t, at + 2250) {
+        // Trying on the other blood types.
+        let types: [ui.Color; 6] = [KEYWORD, TYPE, FN, FIELD, NUMBER, STRING]
+        ink = types[((t / bloodshot.ms(1) - at - 750) / 250) % 6]
+    }
+    let pump = if i == 11 && past(t, at + 1750) { 2.6 * (bloodshot.flash(t, t - t % bloodshot.ms(500), bloodshot.ms(260))) } else { 0.0 }
+    drop(t, v, mut stage, x, 19.0 + pump, swing, fx, fy, mood, ink, i == 6 && past(t, at + 2930))
+    // Relatives.
+    if i == 3 {
+        drop(t, v, mut stage, x - 42.0, 12.0 * arrive(t, at + 1700, 260), 0.0, fx, fy, 1, BLOOD, false)
+        drop(t, v, mut stage, x + 42.0, 12.0 * arrive(t, at + 1950, 260), 0.0, fx, fy, 1, BLOOD, false)
+    }
+    if i == 10 { drop(t, v, mut stage, x - 40.0, 12.0 * arrive(t, at + 2000, 260), 0.0, fx, fy, 1, BLOOD, false) }
+    // The squiggle leaks until it is fixed.
+    if i == 6 && past(t, at + 1000) && !past(t, at + 3300) {
+        stage.layer_begin(v, bloodshot.gpu.LayerTransform.identity())
+        for k in 0..6 {
+            let born = at + 1150 + 300 * k
+            if past(t, born) && !past(t, born + 460) {
+                let s = bloodshot.secs(t - bloodshot.ms(born))
+                tear(mut stage, col(film, 7.5), row(7.0) + 22.0 + 420.0 * s * s, 3.4, BLOOD)
+            }
+        }
+        stage.layer_end(v)
+    }
+    // One clean cut through the selection.
+    if i == 7 && past(t, at + 1330) && !past(t, at + 1640) {
+        let a = arrive(t, at + 1330, 160)
+        stage.layer_begin(v, bloodshot.gpu.LayerTransform { opacity: 1.0 - bloodshot.ramp(t, bloodshot.ms(at + 1500), bloodshot.ms(140)) })
+        stroke(mut stage, col(film, 17.0), row(1.0) + 21.0, lerp(col(film, 17.0), col(film, 51.0), a), row(1.0) + 21.0 - 17.0 * a, 3.6, BLOOD)
+        stage.layer_end(v)
+    }
+    let hits: Vec<(u64, f32, f32, f32)> = match i {
+        2 => [(1000, col(film, 27.5), row(5.5), 0.7), (1810, col(film, 14.5), row(10.5), 1.0)]
+        4 => [(2560, col(film, 13.0), row(3.5), 1.0)]
+        5 => [(3040, col(film, 24.0), row(7.5), 1.0)]
+        6 => [(1000, col(film, 7.0), row(7.5), 0.6)]
+        7 => [(1500, col(film, 34.0), row(1.5), 1.2), (1700, col(film, 20.0), row(12.5), 0.8)]
+        8 => [(2000, col(film, 21.0), row(2.5), 0.9), (2000, col(film, 22.0), row(5.5), 0.9), (2000, col(film, 14.0), row(6.5), 0.9)]
+        9 => [(2560, 470.0, 455.0, 1.7)]
+        10 => [(2000, 638.0, 346.0, 0.7), (2750, 748.0, 346.0, 0.7)]
+        11 => [(1000, 86.0, row(2.5), 0.8), (1750, 180.0, row(3.8), 0.8), (2560, 230.0, 440.0, 1.0)]
+        12 => [(1500, 86.0, row(4.5), 0.9)]
+        _ => []
+    }
+    for k in 0..hits.len() {
+        let (hit, hx, hy, size) = hits[k]
+        splat(t, at + hit, v, mut stage, hx, hy, size, i * 10 + k)
+    }
+}
+
+/// Every cut that a curtain covers: the opening, each new chapter, the list and the end.
+priv fn curtains() -> Vec<u64> {
+    [CLAIM, SHOTS, SHOTS + 2 * SHOT, SHOTS + 5 * SHOT, SHOTS + 7 * SHOT, SHOTS + 10 * SHOT, ALSO, END]
+}
+
+priv fn feature(film: Film, t: u64, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    let i = (t / bloodshot.ms(1) - SHOTS) / SHOT
+    let at = SHOTS + SHOT * i
+    let s = film.shots[i]
+    let fresh = i == 0 || film.shots[i - 1].chapter != s.chapter
+    match i {
+        0 => scene_color(film, t, at, mut stage, mut v)
+        1 => scene_hover(film, t, at, mut stage, mut v)
+        2 => scene_declaration(film, t, at, mut stage, mut v)
+        3 => scene_usages(film, t, at, mut stage, mut v)
+        4 => scene_symbol(film, t, at, mut stage, mut v)
+        5 => scene_completion(film, t, at, mut stage, mut v)
+        6 => scene_errors(film, t, at, mut stage, mut v)
+        7 => scene_extract(film, t, at, mut stage, mut v)
+        8 => scene_rename(film, t, at, mut stage, mut v)
+        9 => scene_delete(film, t, at, mut stage, mut v)
+        10 => scene_project(film, t, at, mut stage, mut v)
+        11 => scene_run(film, t, at, mut stage, mut v)
+        _ => scene_tests(film, t, at, mut stage, mut v)
+    }
+    poster(v, mut stage, film.chapters[s.chapter], WX, 80.0, 0.0, INK, if fresh { arrive(t, at, 220) } else { 1.0 }, 1.3)
+    let u = arrive(t, at, 260)
+    let pose = bloodshot.gpu.LayerTransform { tx: 34.0 * (1.0 - u), opacity: u }
+    label(mut v, mut stage, "name", s.label, 300.0, 22.0, film.label_w[i], 20.0, pose)
+    stage.layer_begin(v, pose)
+    write(mut v, mut stage, "say", s.say, 302.0, 64.0, 18.0, MONO, INK)
+    stage.layer_end(v)
+    if s.label == "safe delete" && past(t, at + 2500) {
+        let z = arrive(t, at + 2500, 200)
+        let g = lerp(1.9, 1.0, z)
+        let stamp = bloodshot.gpu.LayerTransform { anchor_x: 470.0, anchor_y: 462.0, sx: g, sy: g, rotate_deg: -7.0, opacity: ui.clamp01(z * 1.5) }
+        label(mut v, mut stage, "stamp", "refused", 350.0, 424.0, film.w_refused, 50.0, stamp, BLOOD)
+    }
+    company(film, t, i, at, v, mut stage)
+}
+
+priv fn also(film: Film, t: u64, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    poster(v, mut stage, film.also, WX, 80.0, 0.0, INK, arrive(t, ALSO, 220), 1.3)
+    let done = past(t, ALSO + 2500)
+    let next = std.num.min<u64>((t / bloodshot.ms(1) - ALSO) / 250, film.extras.len() - 1)
+    let goal = film.extra_at[next]
+    drop(t, v, mut stage, 850.0, 19.0, 0.0, goal.x + goal.w * 0.5, goal.y, if done { 1 } else { 0 }, BLOOD, false)
+    for i in 0..film.extras.len() {
+        let r = film.extra_at[i]
+        let u = arrive(t, ALSO + 250 * (i + 1), 200)
+        let g = lerp(1.35, 1.0, u)
+        let tilt: f32 = match i % 4 { 0 => -1.2, 1 => 0.9, 2 => -0.6, _ => 1.1 }
+        let pose = bloodshot.gpu.LayerTransform { anchor_x: r.x + r.w * 0.5, anchor_y: r.y + r.h * 0.5, sx: g, sy: g, rotate_deg: tilt, opacity: u }
+        label(mut v, mut stage, "x$i", film.extras[i], r.x, r.y, r.w, 25.0, pose)
+    }
+}
+
+priv fn ending(film: Film, t: u64, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    let pop = arrive(t, END + 60, 380)
+    let g = 128.0 * pop * (1.0 + 0.09 * (heart(t, END + 2000) + heart(t, END + 3000) + heart(t, END + 4000)))
+    if g > 1.0 { stage.image(ICON, ui.Rect.new(102.0 - g * 0.5, 98.0 - g * 0.5, g, g), 1.0) }
+    poster(v, mut stage, film.end_title, WX, 330.0, 0.0, INK, arrive(t, END, 240), 1.3, true)
+    fringe(t, END, 250.0, 74.0, v, mut stage)
+    bleeding(t, END + 500, 40.0, 84.0, 330.0, v, mut stage)
+    let u = arrive(t, END + 1000, 280)
+    let pose = bloodshot.gpu.LayerTransform { tx: -30.0 * (1.0 - u), opacity: u }
+    if u > 0.002 {
+        stage.layer_begin(v, pose)
+        write(mut v, mut stage, "get", "get it on", 42.0, 396.0, 29.0, MONO, INK)
+        stage.layer_end(v)
+        label(mut v, mut stage, "market", "JetBrains Marketplace", 42.0 + film.w_get + 14.0, 392.0, film.w_market, 29.0, pose)
+    }
+    if past(t, END + 1500) {
+        write(mut v, mut stage, "foot", "open source. independent: not affiliated with the Blood project.", 42.0, 466.0, 17.0, MONO, DIM)
+    }
+}
+
+impl bloodshot.Painter for Film {
+    fn draw(film: Film, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+        let t = sample.t_ns
+        let root = v.style(ui.Style { bg: .Some(GROUND) })
+        v.stack("root", ui.Box { style: root, w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
+            if !past(t, CLAIM) { intro(film, t, mut stage, mut v) }
+            else if !past(t, SHOTS) { claim(film, t, mut stage, mut v) }
+            else if !past(t, END) {
+                vein(t, v, mut stage)
+                if !past(t, ALSO) { feature(film, t, mut stage, mut v) } else { also(film, t, mut stage, mut v) }
+            } else { ending(film, t, mut stage, mut v) }
+            let list = curtains()
+            for i in 0..list.len() { curtain(t, list[i], v, mut stage) }
+        }
+    }
+}
+
+// ── Sound ────────────────────────────────────────────────────────────────────────────────────
+
+/// A heart, then a drum machine. Everything is synthesized; there are no samples to license.
+priv fn soundtrack() -> audio.Buffer {
+    let score = audio.Score.new(audio.Groove.straight(120.0), audio.Key.minor(9u8), bloodshot.ms(TOTAL))
+    score.master_target(-14.5, -1.5)
+    let kit = audio.Rack.braun_kit().punch(0.9).grit(0.3)
+    let sub = audio.Rack.warm_analog_sub().grit(0.5)
+    // The drop lands, the name lands, the heart starts.
+    score.boom(audio.BoomSpec { at_ns: bloodshot.ms(1000), vel: 0.6, decay_ms: 420.0 })
+    score.riser_ns(audio.Rack.tension_riser(), bloodshot.ms(1200), bloodshot.ms(1960), -16.0)
+    score.boom(audio.BoomSpec { at_ns: bloodshot.ms(1960), vel: 1.0 })
+    let beats: Vec<u64> = [2500, 3500, 5500, 6500, 66000, 67000, 68000]
+    for i in 0..beats.len() {
+        score.drum_hit(audio.DrumSpec { rack: kit, at_ns: bloodshot.ms(beats[i]), vel: 0.95, pitch_st: -4.0 })
+        score.drum_hit(audio.DrumSpec { rack: kit, at_ns: bloodshot.ms(beats[i] + 220), vel: 0.6, pitch_st: -6.0 })
+    }
+    for i in 0..3 {
+        score.drum_hit(audio.DrumSpec { rack: kit, at_ns: bloodshot.ms(CLAIM + 500 * i), vel: 1.0 })
+        score.drum_hit(audio.DrumSpec { rack: kit, role: .Clap, at_ns: bloodshot.ms(CLAIM + 500 * i), vel: 0.7 })
+    }
+    score.riser_ns(audio.Rack.tension_riser(), bloodshot.ms(7000), bloodshot.ms(SHOTS), -13.0)
+    // The groove: bars 5 to 32.
+    score.drums(kit, .Kick, 5u32, 32u32, "x.....x.x.x.....", "9.....6.9.7.....")
+    score.drums(kit, .Clap, 5u32, 32u32, "....x.......x...", "....7.......7...")
+    score.drums(kit, .ClosedHat, 5u32, 32u32, "x.xxx.x.x.xxx.x.", "5.735.7.5.735.7.")
+    score.drums(kit, .OpenHat, 9u32, 32u32, "..............x.", "..............5.")
+    let bar: u32 = 5u32
+    while bar <= 32u32 {
+        let line = match (bar - 5u32) % 4u32 { 0u32 => "1..1..8.1.1..5..", 1u32 => "1..1..8.1.1..3..", 2u32 => "6..6..6.6.6..5..", _ => "7..7..7.7.7..5.." }
+        score.bass(sub, bar, bar, line, "9..7..6.9.7..6..", 1, 0.0)
+        bar += 1u32
+    }
+    score.pluck(audio.Rack.glass_fm_pluck(), 9u32, 32u32, "1..5..3...5.3...", "5..4..4...3.4...", 3)
+    // Each chapter opens with weight; each picture answers on its third beat.
+    let list = shots()
+    for i in 0..list.len() {
+        let at = SHOTS + SHOT * i
+        if i == 0 || list[i - 1].chapter != list[i].chapter { score.boom(audio.BoomSpec { at_ns: bloodshot.ms(at), vel: 0.62, decay_ms: 380.0 }) }
+    }
+    // Keys, clicks and landings: (scene, first ms, step ms, count).
+    let keys: Vec<(u64, u64, u64, u64)> = [(4, 1000, 160, 4), (5, 400, 110, 6), (5, 2250, 220, 2), (6, 500, 220, 2), (6, 2750, 180, 2),
+        (7, 2400, 130, 5), (8, 1000, 150, 4), (10, 700, 150, 4)]
+    for i in 0..keys.len() {
+        let (scene, from, step, n) = keys[i]
+        for k in 0..n { score.cue_ns(audio.Rack.hardware_foley(), .FoleyTick, bloodshot.ms(SHOTS + SHOT * scene + from + step * k), -5.0, 0.0, 0.1) }
+    }
+    let hits: Vec<(u64, u64)> = [(0, 2500), (1, 1480), (2, 1750), (3, 1000), (4, 2500), (5, 3000), (6, 1000), (6, 2930), (7, 1500), (8, 2000),
+        (9, 1250), (10, 2000), (10, 2750), (11, 1000), (11, 1750), (11, 2500), (12, 1500)]
+    for i in 0..hits.len() {
+        let (scene, ms) = hits[i]
+        score.cue_ns(audio.Rack.hardware_foley(), .FoleyThock, bloodshot.ms(SHOTS + SHOT * scene + ms), -3.0, 0.0, 0.0)
+    }
+    score.drum_hit(audio.DrumSpec { rack: kit, role: .Clap, at_ns: bloodshot.ms(SHOTS + 9 * SHOT + 2520), vel: 1.1 })
+    for i in 0..10 {
+        score.cue_ns(audio.Rack.hardware_foley(), .FoleyTick, bloodshot.ms(ALSO + 250 * (i + 1)), -3.0, i.to_f32() * 0.7, if i % 2 == 0 { -0.3 } else { 0.3 })
+    }
+    score.riser_ns(audio.Rack.tension_riser(), bloodshot.ms(63000), bloodshot.ms(END), -11.0)
+    score.boom(audio.BoomSpec { at_ns: bloodshot.ms(END), vel: 1.1, decay_ms: 1200.0 })
+    score.tail_fade(bloodshot.ms(TOTAL - 500))
+    let tr = audio.sfx.Track.new(bloodshot.ms(TOTAL), 48000u32)
+    tr.mix_buffer(score.bounce(audio.KitBank.empty()), 0, -1.0)
+    let falls = curtains()
+    for i in 0..falls.len() { tr.sweep(bloodshot.ms(falls[i] - 320), 760.0, 2600.0, 260.0, 0.9, -0.4, 0.4, 0.5) }
+    // A drip: a short tone that bends up.
+    let drips: Vec<(u64, u64)> = [(0, 2300), (2, 1810), (3, 1700), (3, 1950), (4, 2560), (5, 3040), (6, 1150), (6, 1450), (6, 1750), (6, 2050),
+        (6, 2350), (6, 2650), (7, 1500), (7, 1700), (8, 2000), (8, 2090), (8, 2180), (9, 2560), (10, 2000), (10, 2750), (11, 1000), (11, 1750), (12, 1500)]
+    for i in 0..drips.len() {
+        let (scene, ms) = drips[i]
+        let high = 1.0 + 0.5 * chance(i).to_f64()
+        tr.glide_tone(bloodshot.ms(SHOTS + SHOT * scene + ms), 85.0, 380.0 * high, 1250.0 * high, -0.2, 0.2, 0.34)
+    }
+    // The monitor beeps with every spike.
+    for k in 2 * SHOTS / 1000..2 * END / 1000 {
+        if beats_at(k) { tr.glide_tone(bloodshot.ms(500 * k), 70.0, 987.0, 988.0, 0.0, 0.0, 0.13) }
+    }
+    let more: Vec<u64> = [1000, 1960, 2700, 3000, 3300, 64700, 65100, 65600]
+    for i in 0..more.len() { tr.glide_tone(bloodshot.ms(more[i]), 95.0, 330.0, 1100.0, 0.1, -0.1, 0.34) }
+    tr.master_clean(-14.5, -1.5)
+}
+
+// ── Film ─────────────────────────────────────────────────────────────────────────────────────
+
+priv fn poster_line(text: str, size: f32) -> bloodshot.DisplayLine needs { bloodshot.TextHost } fails { bloodshot.Error } {
+    bloodshot.DisplayLine.shape(text, bloodshot.DisplayFace { slot: HEAVY, size_pt: size })?
+}
+
+priv fn build_scene(wav: Option<str>) -> bloodshot.Scene<Film> needs { std.sys.Fs, bloodshot.TextHost } fails { bloodshot.Error } {
+    let _ = bloodshot.register_font_file("assets/bloodlines/JetBrainsMono-ExtraBold.ttf", HEAVY)
+    let _ = bloodshot.register_font_file("assets/bloodlines/JetBrainsMono-Regular.ttf", MONO)
+    let _ = bloodshot.register_font_file("assets/bloodlines/JetBrainsMono-Bold.ttf", BOLD)
+    let _ = bloodshot.register_font_file("assets/bloodlines/JetBrainsMono-Regular.ttf", CODE)
+    let _ = bloodshot.register_font_file("assets/bloodlines/JetBrainsMono-Italic.ttf", ITALIC)
+    let _ = bloodshot.register_font_file("assets/bloodlines/Inter-Regular.otf", SANS)
+    let _ = bloodshot.register_font_file("assets/bloodlines/Inter-SemiBold.otf", SEMI)
+    let list = shots()
+    let label_w: Vec<f32> = []
+    for i in 0..list.len() { label_w.push(bloodshot.exact_advance(list[i].label, 20.0, BOLD)) }
+    let names = extras()
+    let extra_at: Vec<ui.Rect> = []
+    let x = WX
+    let y: f32 = 144.0
+    for i in 0..names.len() {
+        let w = bloodshot.exact_advance(names[i], 25.0, BOLD)
+        if x + w + 31.0 > WX + WW { x = WX; y += 70.0 }
+        extra_at.push(ui.Rect.new(x, y, w, 37.5))
+        x += w + 31.0 + 22.0
+    }
+    let chapters: Vec<bloodshot.DisplayLine> = []
+    for name in ["read", "navigate", "write", "refactor", "run"] { chapters.push(poster_line(name, 46.0)?) }
+    let claims: Vec<bloodshot.DisplayLine> = []
+    for name in ["read. navigate.", "write. refactor.", "run. test."] { claims.push(poster_line(name, 74.0)?) }
+
+    let seq = bloodshot.Seq.new()
+    let _ = seq.beat("Drop")
+    seq.seek(bloodshot.ms(CLAIM))
+    let _ = seq.beat("Claim")
+    let cuts: Vec<u64> = [bloodshot.ms(CLAIM)]
+    for i in 0..list.len() {
+        seq.seek(bloodshot.ms(SHOTS + SHOT * i))
+        let _ = seq.beat(list[i].label)
+        cuts.push(bloodshot.ms(SHOTS + SHOT * i))
+    }
+    seq.seek(bloodshot.ms(ALSO))
+    let _ = seq.beat("Also")
+    seq.seek(bloodshot.ms(END))
+    let _ = seq.beat("End")
+    seq.seek(bloodshot.ms(TOTAL))
+    cuts.push(bloodshot.ms(ALSO))
+    cuts.push(bloodshot.ms(END))
+
+    let images: Vec<bloodshot.ImageSpec> = []
+    images.push(bloodshot.ImageSpec { slot: ICON, path: "assets/bloodlines/icon.png" })
+
+    let clips: Vec<bloodshot.AudioClip> = match wav {
+        .Some(path) => {
+            bloodshot.write_wav_i16(path, soundtrack())?
+            [bloodshot.AudioClip.single(path)]
+        }
+        .None => []
+    }
+    bloodshot.Scene<Film> {
+        title: "Bloodlines", duration_ns: bloodshot.ms(TOTAL), tl: seq.compile_timeline()?
+        spec: bloodshot.CanvasSpec.hd1080p60()
+        rig: Film {
+            shots: move list, label_w: move label_w, extras: move names, extra_at: move extra_at
+            chapters: move chapters, claims: move claims
+            title: poster_line("bloodlines", 148.0)?, end_title: poster_line("bloodlines", 140.0)?, also: poster_line("also in the blood", 46.0)?
+            glyph: bloodshot.exact_advance("0000000000", CS, CODE) / 10.0
+            w_blood: bloodshot.exact_advance("independent plugin", 27.0, BOLD), w_ide: bloodshot.exact_advance("for Blood in IntelliJ IDEA.", 27.0, MONO)
+            w_just: bloodshot.exact_advance("just open a", 29.0, MONO), w_ext: bloodshot.exact_advance(".blood", 29.0, BOLD)
+            w_get: bloodshot.exact_advance("get it on", 29.0, MONO), w_market: bloodshot.exact_advance("JetBrains Marketplace", 29.0, BOLD)
+            w_refused: bloodshot.exact_advance("refused", 50.0, BOLD)
+        }
+        audio: move clips, images: move images, cuts: move cuts
+        fonts: [
+            bloodshot.FontSpec { slot: CODE, spec: "assets/bloodlines/JetBrainsMono-Regular.ttf" },
+            bloodshot.FontSpec { slot: ITALIC, spec: "assets/bloodlines/JetBrainsMono-Italic.ttf" },
+            bloodshot.FontSpec { slot: SANS, spec: "assets/bloodlines/Inter-Regular.otf" },
+            bloodshot.FontSpec { slot: SEMI, spec: "assets/bloodlines/Inter-SemiBold.otf" },
+            bloodshot.FontSpec { slot: HEAVY, spec: "assets/bloodlines/JetBrainsMono-ExtraBold.ttf" },
+            bloodshot.FontSpec { slot: MONO, spec: "assets/bloodlines/JetBrainsMono-Regular.ttf" },
+            bloodshot.FontSpec { slot: BOLD, spec: "assets/bloodlines/JetBrainsMono-Bold.ttf" },
+        ]
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        let params = try { bloodshot.FilmParams.parse(std.os.args())? } catch { u => return cli.report(u) }
+        try {
+            params.apply_cli_overrides()?
+            let .Some(opts) = params.finish()? else { return 0u8 }
+            let wav: Option<str> = if opts.uses_audio() { .Some("target/bloodlines.wav") } else { .None }
+            bloodshot.run_scene_cli(build_scene(wav)?, opts)
+        } catch {
+            e => { std.sys.Stdio.eprintln("Bloodlines: ${e.detail}"); 1u8 }
+        }
+    }
+}

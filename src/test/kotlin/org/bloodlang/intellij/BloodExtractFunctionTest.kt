@@ -63,6 +63,12 @@ class BloodExtractFunctionTest : BloodLightTestCase() {
     // Expression extraction
     // ------------------------------------------------------------------
 
+    fun testLayerStateBecomesAParameter() {
+        val (result, file) = extract("layer L: S {\n    fn a() -> u64 {\n        let x = <selection>n + 1</selection>\n        x\n    }\n    let n: u64 = 1\n}\n", "next")
+        success(result)
+        assertTrue(file.text, file.text.contains("next(n)") && file.text.contains("fn next(n: u64) -> u64"))
+    }
+
     fun testExtractExpressionIntoFunctionWithTypedParametersAndReturnType() {
         val (result, _) = extract(
             """

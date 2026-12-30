@@ -64,6 +64,20 @@ interpolated references.</li>
     ]]></description>
 
     <change-notes><![CDATA[
+<p><b>1.1.6</b></p>
+<ul>
+<li>Checked against Blood 0.0.28: all of its source files parse without errors.</li>
+<li>Operations of a <code>service</code> take default parameter values.</li>
+<li>After <code>is</code> in a condition, braces with a field such as <code>a: 1</code> or <code>..</code> always belong to
+the pattern, as in <code>if d is .Open { since: 42 } == true { .. }</code>.</li>
+<li>Tests and properties with an empty name are reported as errors.</li>
+<li><code>Box.into_inner</code> in completion and type inference.</li>
+<li>A layer's state, <code>let n: T = ..</code>, resolves in the layer's operations and later steps, with completion, Find
+Usages and Rename.</li>
+<li>When a workspace holds a second copy of one of its packages, names resolve to the package that
+<code>workspace.blood</code> lists in <code>members</code>.</li>
+<li>A missing pinned Blood version is reported with a link that installs it, in Bloodshot checkouts too.</li>
+</ul>
 <p><b>1.1.5</b></p>
 <ul>
 <li>Checked against Blood 0.0.26: all of its source files parse without errors.</li>

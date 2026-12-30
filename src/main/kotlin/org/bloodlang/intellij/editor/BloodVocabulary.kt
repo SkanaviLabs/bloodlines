@@ -49,7 +49,7 @@ internal object BloodVocabulary {
     val BUILTIN_MEMBERS: List<String> = listOf(
         "abs", "and_then", "byte", "cap", "chars", "clamp", "clear", "clone", "cloned", "cmp", "contains", "count", "ends_with",
         "eq", "err", "error", "filter", "find", "find_from", "first", "floor_char_boundary", "get", "get_cloned",
-        "get_view", "insert", "is_char_boundary", "is_empty", "is_err", "is_none", "is_ok", "is_some", "items",
+        "get_view", "insert", "into_inner", "is_char_boundary", "is_empty", "is_err", "is_none", "is_ok", "is_some", "items",
         "items_view", "join", "keys_view", "last", "len", "lines", "load", "lookup", "map", "max", "min", "next", "ok",
         "ok_or", "or", "pop", "push", "push_byte", "push_bytes", "push_str", "remove", "replace", "retain", "set",
         "shift_remove", "slice", "slice_mut", "sort", "sort_by", "split", "starts_with", "store", "take", "to_owned",

@@ -46,6 +46,12 @@ class BloodFindUsagesRenameTest : BloodLightTestCase() {
         assertEquals("Expected two call sites of `add`", 2, usages.size)
     }
 
+    fun testFindUsagesOfLayerState() {
+        configure("layer L: S {\n fn a() -> u64 { n }\n let n: u64 = 1\n defer close(n)\n fn b(n: u64) -> u64 { n }\n fn c() -> u64 { n + n }\n}")
+        val state = namedElementsByName("n").first { it.kind === T.BINDER }
+        assertEquals(4, referenceExprs(state).size)
+    }
+
     fun testFindUsagesAcrossFiles() {
         myFixture.addFileToProject(
             "shop/math.blood",

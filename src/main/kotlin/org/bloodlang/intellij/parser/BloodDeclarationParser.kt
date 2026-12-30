@@ -456,8 +456,9 @@ internal class BloodDeclarationParser(b: PsiBuilder) : BloodControlFlowParser(b)
             if (callerAfterDefaults) error("default parameters must be trailing")
             if (at(T.EQ)) {
                 when {
-                    owner != Owner.FILE && owner != Owner.TRAIT ->
-                        error("default parameter values are only allowed on `fn` and `trait` declarations")
+                    owner == Owner.EXTERN -> error("an `extern service` operation cannot have default parameter values")
+                    owner != Owner.FILE && owner != Owner.TRAIT && owner != Owner.SERVICE ->
+                        error("default parameter values are only allowed on `fn`, `trait`, and `service` declarations")
                     mutable -> error("a `mut` parameter cannot have a default value")
                     attributes.isNotEmpty() -> error("a parameter with a default value cannot carry attributes")
                     closureAfterDefaults -> error("default parameters must be trailing")
@@ -671,6 +672,7 @@ internal class BloodDeclarationParser(b: PsiBuilder) : BloodControlFlowParser(b)
     }
 
     private fun parseTest(property: Boolean) {
+        if (atEmptyString()) error("${if (property) "property" else "test"} name cannot be empty")
         if (at(T.STRING_START)) parseString(interpolated = false)
         else if (at(T.RAW_STRING)) parseLiteralToken()
         else error("expected a quoted ${if (property) "property" else "test"} title")
@@ -682,6 +684,10 @@ internal class BloodDeclarationParser(b: PsiBuilder) : BloodControlFlowParser(b)
         }
         if (atContextual("provide")) parseProvide() else if (atBody(if (property) "property" else "test")) parseBlock()
     }
+
+    private fun atEmptyString(): Boolean =
+        at(T.STRING_START) && kind(pos + 1) === T.STRING_END ||
+            at(T.RAW_STRING) && tokenText(pos).removePrefix("r").trim('#') == "\"\""
 
     // ---------------------------------------------------------------------
     // Declarations with members

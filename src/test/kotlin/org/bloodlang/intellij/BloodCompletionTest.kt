@@ -120,11 +120,21 @@ class BloodCompletionTest : BloodLightTestCase() {
         )
     }
 
+    fun testLayerStateIsOfferedWhereItIsVisible() {
+        fun layer(step: String, operation: String) =
+            complete("service S { fn a() -> u64 }\nlayer L: S {\n let first: u64 = 1\n $step\n fn a() -> u64 { $operation }\n let last: u64 = 2\n}\n")
+        assertOffers(layer("", "<caret>"), "first", "last")
+        val step = layer("defer close(<caret>)", "1")
+        assertOffers(step, "first")
+        assertOmits(step, "last")
+    }
+
     fun testBuiltinMembersResolve() {
         assertOffers(complete("fn f(xs: Vec<u64>) {\n    xs.<caret>\n}\n"), "len", "push", "get_view")
         val option = complete("fn f(x: Option<u64>) {\n    x.<caret>\n}\n")
         assertOffers(option, "is_some", "cloned")
         assertOmits(option, "push")
+        assertOffers(complete("fn f(b: Box<u64>) {\n    b.<caret>\n}\n"), "view", "into_inner")
         assertOffers(complete("fn f() {\n    let v: Vec<u64> = Vec.<caret>\n}\n"), "new", "with_capacity")
     }
 

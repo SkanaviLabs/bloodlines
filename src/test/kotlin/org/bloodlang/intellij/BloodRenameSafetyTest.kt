@@ -126,6 +126,27 @@ class BloodRenameSafetyTest : BloodLightTestCase() {
         conflict("fn f(p: (u64, u64)) -> u64 { let (<caret>a, b) = p\n a }", "b", "already declared")
     }
 
+    fun testLayerStateRenames() {
+        rename(
+            "layer L: S {\n fn a() -> u64 { count }\n let <caret>count: u64 = 0\n fn count() -> u64 { count }\n}",
+            "total",
+            "layer L: S {\n fn a() -> u64 { total }\n let total: u64 = 0\n fn count() -> u64 { total }\n}",
+        )
+        // An operation keeps its name apart from the state's.
+        rename(
+            "layer L: S {\n let <caret>n: u64 = 0\n fn count() -> u64 { n }\n}",
+            "count",
+            "layer L: S {\n let count: u64 = 0\n fn count() -> u64 { count }\n}",
+        )
+    }
+
+    fun testLayerStateConflicts() {
+        conflict("layer L: S {\n fn a(x: u64) -> u64 { n + x }\n let <caret>n: u64 = 0\n}", "x", "would refer to")
+        conflict("layer L: S {\n let <caret>n: u64 = 0\n fn a(x: u64) -> u64 { n + x }\n}", "x", "would refer to")
+        conflict("layer L(x: u64): S {\n fn a() -> u64 { x }\n let <caret>n: u64 = 0\n}", "x", "would refer to")
+        conflict("layer L: S {\n let <caret>n: u64 = 0\n let m: u64 = 1\n}", "m", "is already declared")
+    }
+
     fun testShadowingThatChangesNothingIsAllowed() {
         rename(
             "fn f(<caret>a: u64) -> u64 { let c = a\n    let b = 1\n    b + c }",

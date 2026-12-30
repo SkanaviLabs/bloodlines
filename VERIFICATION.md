@@ -4,7 +4,7 @@ Date: 2026-12-30, for 1.1.6 and Blood 0.0.28, on macOS (Apple Silicon).
 
 ## Tests
 
-`./gradlew test` with `BLOOD_COMPILER` set to Blood 0.0.28: **876 tests**, 0 failures, 0 errors, 0 skipped, run as three
+`./gradlew test` with `BLOOD_COMPILER` set to Blood 0.0.28: **884 tests**, 0 failures, 0 errors, 0 skipped, run as five
 parts that together hold every test class. With that variable the run includes the end-to-end tests of New Project and of the
 run configurations with the real compiler. Without it, as on GitHub, those do nothing.
 

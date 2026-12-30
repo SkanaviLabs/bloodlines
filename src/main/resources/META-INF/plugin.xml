@@ -72,6 +72,8 @@ interpolated references.</li>
 the pattern, as in <code>if d is .Open { since: 42 } == true { .. }</code>.</li>
 <li>Tests and properties with an empty name are reported as errors.</li>
 <li><code>Box.into_inner</code> in completion and type inference.</li>
+<li>A layer's state, <code>let n: T = ..</code>, resolves in the layer's operations and later steps, with completion, Find
+Usages and Rename.</li>
 <li>When a workspace holds a second copy of one of its packages, names resolve to the package that
 <code>workspace.blood</code> lists in <code>members</code>.</li>
 <li>A missing pinned Blood version is reported with a link that installs it, in Bloodshot checkouts too.</li>

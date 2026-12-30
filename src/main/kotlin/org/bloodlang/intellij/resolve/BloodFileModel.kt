@@ -43,13 +43,17 @@ class BloodTopLevelDecl(
     val isPublic: Boolean get() = !isPrivate
 }
 
-/** A lexically scoped binding (parameter, type parameter or pattern binder) with its visibility interval. */
+/**
+ * A lexically scoped binding (parameter, type parameter or pattern binder) with one visibility interval.
+ * A layer's state has one more for each operation declared before it.
+ */
 class BloodLocalBinding(
     val element: BloodNamedElementImpl,
     val name: String,
     val kind: IElementType,
     val visibleStart: Int,
     val visibleEnd: Int,
+    /** Decides between intervals that start together: the greater one wins. */
     val declOffset: Int,
 )
 
@@ -174,6 +178,10 @@ class BloodFileModel private constructor(
         return best
     }
 
+    /** The visibility intervals of [element]; empty when it is never visible. */
+    fun bindingsOf(element: BloodNamedElementImpl): List<BloodLocalBinding> =
+        localByName[element.semanticName].orEmpty().filter { it.element === element }
+
     companion object {
         fun get(file: BloodFile): BloodFileModel {
             val manager = CachedValuesManager.getManager(file.project)
@@ -230,8 +238,7 @@ class BloodFileModel private constructor(
                         } else if (element.isMemberDeclaration) {
                             memberElements.add(element)
                         } else if (element.kind === T.PARAM || element.kind === T.TYPE_PARAM || element.kind === T.BINDER) {
-                            val range = visibleRange(element)
-                            if (range != null) {
+                            fun add(range: Pair<Int, Int>, declOffset: Int) {
                                 locals.getOrPut(name) { ArrayList() }.add(
                                     BloodLocalBinding(
                                         element = element,
@@ -239,9 +246,14 @@ class BloodFileModel private constructor(
                                         kind = element.kind,
                                         visibleStart = range.first,
                                         visibleEnd = range.second,
-                                        declOffset = element.textRange.startOffset,
+                                        declOffset = declOffset,
                                     )
                                 )
+                            }
+                            visibleRange(element)?.let { add(it, element.textRange.startOffset) }
+                            // The operation's own parameters start with it too, and win.
+                            for (operation in operationsBeforeState(element)) {
+                                add(operation.startOffset to operation.endOffset, operation.startOffset)
                             }
                         }
                     }
@@ -393,6 +405,8 @@ class BloodFileModel private constructor(
          *  * `let` pattern binders: from the end of the `let` statement (after its
          *    initializer and optional `else` block) to the end of the enclosing
          *    block, closure or arm.
+         *  * a layer's state: from the end of its `let` to the end of the layer; for
+         *    earlier operations see [operationsBeforeState].
          *  * `for` and `loop` state binders: the loop body block.
          *  * match / catch arm binders: from the binder to the end of the arm
          *    (covering the guard and the arm body).
@@ -420,7 +434,7 @@ class BloodFileModel private constructor(
                             val end = parent.textRange.endOffset
                             return if (start < end) start to end else null
                         }
-                        val scope = nearestEnclosingScope(parent) ?: return null
+                        val scope = layerOfState(parent) ?: nearestEnclosingScope(parent) ?: return null
                         val from = parent.textRange.endOffset
                         val end = scope.textRange.endOffset
                         return if (from < end) from to end else null
@@ -499,6 +513,21 @@ class BloodFileModel private constructor(
             val from = opening.startOffset + opening.textLength
             val end = closing.startOffset
             return if (from < end) from to end else null
+        }
+
+        /** The layer whose state [let] declares, or null for a statement. */
+        private fun layerOfState(let: PsiElement): PsiElement? =
+            let.parent?.takeIf { it.node.elementType === T.LAYER_DECL }
+
+        /**
+         * The operations declared before the layer state [binder]. A layer runs its `let` and `defer`
+         * steps in order, but its operations see all of its state.
+         */
+        private fun operationsBeforeState(binder: BloodNamedElementImpl): List<TextRange> {
+            val let = binder.parent?.takeIf { it.node.elementType === T.LET_DECL } ?: return emptyList()
+            val layer = layerOfState(let) ?: return emptyList()
+            return generateSequence(layer.firstChild) { it.nextSibling }.takeWhile { it !== let }
+                .filter { it.node.elementType === T.OP_DECL }.map { it.textRange }.toList()
         }
 
         private fun nearestEnclosingScope(element: PsiElement): PsiElement? {

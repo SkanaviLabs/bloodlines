@@ -801,6 +801,40 @@ class BloodResolutionTest : BloodLightTestCase() {
     // Model cache isolation
     // ------------------------------------------------------------------
 
+    /** Checked with Blood 0.0.28: steps see the state above them, operations all state. */
+    fun testLayerStateScope() {
+        fun target(code: String): PsiElement? {
+            configure(code)
+            return resolveAtCaret()
+        }
+        fun state(name: String): PsiElement = namedElementsByName(name).single { it.kind === T.BINDER }
+
+        for (code in listOf(
+            "layer L: S {\n let n: u64 = 1\n fn a() -> u64 { <caret>n }\n}",
+            "layer L: S {\n fn a() -> u64 { <caret>n }\n let n: u64 = 1\n}",
+            "layer L: S {\n let n: u64 = 1\n defer close(<caret>n)\n}",
+            "layer L: S {\n let n: u64 = 1\n fn n() -> u64 { <caret>n }\n}",
+            "layer L(n: str): S {\n let n: u64 = 1\n fn a() -> u64 { <caret>n }\n}",
+            "layer L(n: str): S {\n fn a() -> u64 { <caret>n }\n let n: u64 = 1\n}",
+        )) {
+            assertSame(code, target(code), state("n"))
+        }
+        assertNull(target("layer L: S {\n defer close(<caret>n)\n let n: u64 = 1\n}"))
+        assertNull(target("layer L: S {\n let m: u64 = <caret>n\n let n: u64 = 1\n}"))
+        assertNull(target("layer L: S {\n let n: u64 = 1\n}\nlayer M: S {\n fn a() -> u64 { <caret>n }\n}"))
+        for (code in listOf(
+            "layer L: S {\n let n: u64 = 1\n fn a(n: u64) -> u64 { <caret>n }\n}",
+            "layer L: S {\n fn a(n: u64) -> u64 { <caret>n }\n let n: u64 = 1\n}",
+        )) {
+            assertEquals(code, T.PARAM, target(code)?.node?.elementType)
+        }
+    }
+
+    fun testMembersOfLayerState() {
+        configure("struct P { x: u64 }\nlayer L(p: P): S {\n fn a() -> u64 { q.<caret>x }\n let q: P = p\n}")
+        assertEquals(T.FIELD_DECL, resolveAtCaret()?.node?.elementType)
+    }
+
     private fun appendToFile(file: BloodFile, text: String) {
         val document = PsiDocumentManager.getInstance(project).getDocument(file)
         assertNotNull("Expected a document for ${file.name}", document)

@@ -13,6 +13,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Support for Blood 0.0.28 and 0.0.27. All 6,800 files of the official repository parse without errors.
 - Operations of a `service` take default parameter values: `service S { fn m(a: i32 = 1) }`.
 - `Box.into_inner` in completion and type inference.
+- A layer's state, `let n: T = ..`, resolves from the layer's operations and from the `let` and `defer` steps after it, in
+  completion, Find Usages, Rename and type inference too.
 
 ### Changed
 

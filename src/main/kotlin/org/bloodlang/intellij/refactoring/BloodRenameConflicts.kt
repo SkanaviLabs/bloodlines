@@ -78,6 +78,11 @@ internal class BloodRenameConflicts(
         if (list != null) {
             return BloodExpressions.children(list).flatMap { if (it is BloodNamedElementImpl) listOf(it) else BloodExpressions.children(it) }
         }
+        val let = element.parent
+        if (let.node.elementType === T.LET_DECL && let.parent.node.elementType === T.LAYER_DECL) {
+            // A layer declares each state once.
+            return BloodExpressions.children(let.parent).filter { it.node.elementType === T.LET_DECL }.flatMap { BloodExpressions.children(it) }
+        }
         return siblings(element.kind)
     }
 
@@ -134,9 +139,11 @@ internal class BloodRenameConflicts(
     // ------------------------------------------------------------------
 
     private fun changedLocalResolution() {
-        val binding = ownBinding() ?: return
+        val bindings = model.bindingsOf(element)
         for (reference in ReferencesSearch.search(element, LocalSearchScope(file)).findAll().map { it.element }) {
-            val other = model.resolveLocal(name, reference.textRange.startOffset) ?: continue
+            val offset = reference.textRange.startOffset
+            val binding = bindings.at(offset) ?: continue
+            val other = model.resolveLocal(name, offset) ?: continue
             if (other.element !in renamed && wins(other, binding)) {
                 report(reference, "`$oldName` in ${location(reference)} would refer to the ${kind(other.element)} `$name` declared in ${location(other.element)}")
             }
@@ -144,7 +151,7 @@ internal class BloodRenameConflicts(
         for (reference in BloodExpressions.references(file)) {
             val offset = reference.textRange.startOffset
             if (reference.identifierText != name || !isLeadingName(reference)) continue
-            if (offset < binding.visibleStart || offset >= binding.visibleEnd) continue
+            val binding = bindings.at(offset) ?: continue
             val current = model.resolveLocal(name, offset)
             if (current == null || current.element !in renamed && wins(binding, current)) {
                 report(reference, "`$name` in ${location(reference)} would refer to the renamed ${kind(element)}")
@@ -156,11 +163,8 @@ internal class BloodRenameConflicts(
     private fun wins(a: BloodLocalBinding, b: BloodLocalBinding): Boolean =
         compareValuesBy(a, b, { it.visibleStart }, { it.declOffset }) > 0
 
-    /** The element's own binding, found at any offset where it is not shadowed; null when it is never visible. */
-    private fun ownBinding(): BloodLocalBinding? =
-        BloodRefactorText.tokensIn(file, 0, file.textLength).firstNotNullOfOrNull { token ->
-            model.resolveLocal(oldName, token.startOffset)?.takeIf { it.element === element }
-        }
+    private fun List<BloodLocalBinding>.at(offset: Int): BloodLocalBinding? =
+        firstOrNull { offset >= it.visibleStart && offset < it.visibleEnd }
 
     /** True for a bare name or the first name of a path, false for a member after `.`. */
     private fun isLeadingName(reference: PsiElement): Boolean =

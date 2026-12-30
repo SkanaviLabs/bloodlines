@@ -156,6 +156,24 @@ class BloodParserGrammarTest : BloodLightTestCase() {
         }
     }
 
+    fun testBracesWithAFieldMarkerBelongToTheTestedPattern() {
+        for (header in listOf("if", "while")) {
+            for (after in listOf("== true", "!= false", "is true", "< true")) {
+                assertNoErrors(configure("fn f(d: Door) { $header d is .Open { since: s } $after { use(s) } }"))
+                assertTrue(nodes(T.IS_EXPR).any { it.text == "d is .Open { since: s }" })
+                assertEquals(listOf("s"), nodes(T.BINDER).map { it.text })
+            }
+        }
+        assertNoErrors(configure("fn f(d: Door, x: ()) -> bool { if d is .Open { x } == () }"))
+        assertEquals(listOf("d is .Open"), nodes(T.IS_EXPR).map { it.text })
+    }
+
+    fun testDefaultValuesOfServiceOperationsAreParsed() {
+        assertNoErrors(configure("const N: u64 = 1\nservice S { fn a(x: u64 = N, y: u64 = 2) -> u64 }"))
+        assertEquals(1, nodes(T.OP_DECL).size)
+        assertEquals(T.CONST_DECL, resolveAt(myFixture.file.text.indexOf("N, y"))?.node?.elementType)
+    }
+
     fun testNamesBetweenAlternativesOfALetAreVariants() {
         assertNoErrors(configure("fn f(x: O) -> u64 { let None | Some(_) = x else { return 0 }\n let .Got(n) | .Kept(n) = x\n n }"))
         assertEquals(listOf("n", "n"), nodes(T.BINDER).map { it.text })
@@ -607,6 +625,33 @@ class BloodParserGrammarTest : BloodLightTestCase() {
         service S { fn r#fn() -> u64; fn clone(x: u64) -> u64 }
         fn S.total() -> u64 { 1 }
         """,
+        """
+        service S { fn a(x: u64 = 1, y: str = "b") -> u64; fn b(x: u64) }
+        """,
+        """
+        layer L: S {
+          let count: u64 = 0
+          fn count() -> u64 { count }
+        }
+        """,
+        """
+        fn f(d: Door, mask: bool) -> u64 {
+          if d is .Open { since: 42 } == true { () }
+          while d is .Open { since: 42 } is false { break }
+          match d is .Open { since: 42 } & mask { _ => 0 }
+        }
+        fn g() { if get()? is .Open { since: 42 } catch { _ => false } { () } }
+        fn h(d: Door) requires d is .Open { since: 42 }
+        requires d is .Open { .. } { () }
+        prop "p"(d: Door) where d is .Open { since: 42 } provide { L } { true }
+        """,
+        """
+        fn f(d: Door, x: ()) {
+          if d is .Open { x }
+          provide { L } { () }
+        }
+        fn g(d: Door) -> bool { match d is .Open { true => 1, false => 0 } == 1 }
+        """,
         )
 
         val REFUSED = listOf(
@@ -844,6 +889,57 @@ class BloodParserGrammarTest : BloodLightTestCase() {
         """,
         """
         fn f(p: u64, x: u64) { quote { match x { ${D}p(a) => 0, _ => 1 } } }
+        """,
+        """
+        test "" { assert false }
+        """,
+        """
+        test r"" { assert false }
+        """,
+        """
+        prop "" { false }
+        """,
+        """
+        service S { fn m(a: i32 = 1, g: || -> ()); }
+        """,
+        """
+        extern service E { fn m(a: i32 = 1) = "m"; }
+        """,
+        """
+        layer L: S { fn m(a: i32 = 1) {} }
+        """,
+        """
+        fn f(d: Door) { if d is .Open { x := 1 } }
+        """,
+        """
+        fn f(d: Door) { if d is .Open { since: 42 } }
+        """,
+        """
+        const _: u64 = 1
+        """,
+        """
+        fn f() needs { Store<u64> } {}
+        """,
+        """
+        fn f(v: u64) { let x @ 1..=9 = v else { return } }
+        """,
+        """
+        fn f(x: O) { if x is .Some(_) as v {} }
+        """,
+        """
+        fn f(x: u64) -> u64 { match x { n when n > 0 => n, _ => 0 } }
+        """,
+        """
+        fn f() { let x: u64 }
+        """,
+        """
+        struct S { fn m(p: S) {} }
+        """,
+        """
+        enum E { init(x: u64) }
+        """,
+        """
+        fn f(o: O) { if (o) |v| { g(v) } }
         """,
         )
     }

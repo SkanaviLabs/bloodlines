@@ -6,8 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.1.6]
+
+### Added
+
+- Support for Blood 0.0.28 and 0.0.27. All 6,800 files of the official repository parse without errors.
+- Operations of a `service` take default parameter values: `service S { fn m(a: i32 = 1) }`.
+- `Box.into_inner` in completion and type inference.
+
 ### Changed
 
+- After `is` in a condition, braces with a field such as `a: 1` or `..` always belong to the pattern, as in
+  `if d is .Open { since: 42 } == true { .. }`.
+- Reported as errors, as Blood 0.0.27 and later do: tests and properties with an empty name.
 - When a workspace holds a second copy of one of its packages, such as vendored sources or an installed toolchain, names
   resolve to the package that `workspace.blood` lists in `members`, in completion and Go to Class/Symbol too. Code inside
   a copy sees the copies. This replaces the rule of 1.1.2 that skipped every `.toolchain` directory.

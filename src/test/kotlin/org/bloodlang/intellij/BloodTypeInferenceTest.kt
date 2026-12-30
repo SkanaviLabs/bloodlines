@@ -548,6 +548,11 @@ class BloodTypeInferenceTest : BloodLightTestCase() {
         assertBindingType("b", "str")
     }
 
+    fun testBoxGivesItsValueBack() {
+        assertNoErrors(configure("fn f() {\n let b = Box.new(\"a\")\n let v = b.into_inner()\n}"))
+        assertBindingType("v", "str")
+    }
+
     fun testPreludeGenericConstructorsInferTypes() {
         val file = configure(
             """

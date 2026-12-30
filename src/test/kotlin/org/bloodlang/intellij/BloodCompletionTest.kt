@@ -125,6 +125,7 @@ class BloodCompletionTest : BloodLightTestCase() {
         val option = complete("fn f(x: Option<u64>) {\n    x.<caret>\n}\n")
         assertOffers(option, "is_some", "cloned")
         assertOmits(option, "push")
+        assertOffers(complete("fn f(b: Box<u64>) {\n    b.<caret>\n}\n"), "view", "into_inner")
         assertOffers(complete("fn f() {\n    let v: Vec<u64> = Vec.<caret>\n}\n"), "new", "with_capacity")
     }
 

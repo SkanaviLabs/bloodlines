@@ -1309,7 +1309,7 @@ internal class BloodMemberResolver(private val session: BloodSemanticSession) {
                         else -> null
                     }
                     "Box" -> return when (name) {
-                        "get", "view", "take" -> arg(0)
+                        "get", "view", "take", "into_inner" -> arg(0)
                         "set" -> BloodType.Builtin("()")
                         else -> null
                     }

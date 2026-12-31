@@ -96,12 +96,16 @@ class BloodDebugState(
             // Every version of lldb-dap accepts a list; objects came later.
             put("env", configuration.environment.envs.map { (name, value) -> "$name=$value" })
             put("stopOnEntry", false)
+            // Shows the fields of a struct next to its name, instead of only its address.
+            put("enableAutoVariableSummaries", true)
             put(
                 "initCommands",
                 buildList {
                     add("command script import \"${formatter.toString().replace("\\", "/")}\"")
                     // The sources of the standard library are not on the disk, so there is nothing to step through.
                     add("settings set target.process.thread.step-avoid-regexp ^std[.]")
+                    // LLDB does not know Blood. Without this, each failed expression starts with a remark about that.
+                    add("settings set target.language c++")
                     if (!configuration.environment.isPassParentEnvs) add("settings set target.inherit-env false")
                 },
             )

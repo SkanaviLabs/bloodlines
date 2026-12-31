@@ -18,6 +18,7 @@ import com.intellij.xdebugger.frame.XValueChildrenList
 import com.intellij.xdebugger.frame.XValueContainer
 import com.intellij.xdebugger.frame.XValueNode
 import com.intellij.xdebugger.frame.XValuePlace
+import com.intellij.xdebugger.frame.presentation.XRegularValuePresentation
 import com.intellij.xdebugger.frame.presentation.XValuePresentation
 import com.intellij.xdebugger.impl.ui.tree.nodes.XValuePresentationUtil
 import org.bloodlang.intellij.run.BloodRunTestCase
@@ -46,22 +47,29 @@ class BloodDebugCompilerTest : BloodRunTestCase() {
         val file = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(source)!!
         val type = XBreakpointType.EXTENSION_POINT_NAME.findExtensionOrFail(BloodLineBreakpointType::class.java)
         val manager = XDebuggerManager.getInstance(project).breakpointManager
-        val breakpoint = WriteAction.compute<_, Throwable> { manager.addLineBreakpoint(type, file.url, 8, DapLineBreakpointProperties()) }
+        val breakpoint = WriteAction.compute<_, Throwable> { manager.addLineBreakpoint(type, file.url, LINE - 1, DapLineBreakpointProperties()) }
         try {
             val (descriptor, failure) = debug(program("$home/app"))
             failure?.let { throw it }
             assertNotNull(descriptor)
             val session = XDebuggerManager.getInstance(project).debugSessions.single()
             wait("The breakpoint was not hit") { session.currentStackFrame != null }
-            assertEquals(9, line(session))
+            assertEquals(LINE, line(session))
             val values = variables(session)
+            val types = variableValues(session).mapValues { type(it.value) }
             assertEquals(values.toString(), "\"tea\"", values["name"])
             assertEquals(values.toString(), "len = 2", values["prices"])
             assertEquals(values.toString(), "7", values["n"])
+            assertEquals(values.toString(), "{x:1, flag:true}", values["point"])
+            assertEquals("Vec<i32>", types.getValue("prices"))
+            assertEquals("i32", types.getValue("n"))
+            assertEquals("str", types.getValue("name"))
+            assertEquals(listOf("7", "2"), elements(session, "prices"))
+            assertEquals(listOf("true", "false"), elements(session, "flags"))
 
             session.stepOver(false)
-            wait("The step has not ended") { session.currentStackFrame != null && line(session) != 9 }
-            assertEquals(10, line(session))
+            wait("The step has not ended") { session.currentStackFrame != null && line(session) != LINE }
+            assertEquals(LINE + 1, line(session))
             session.resume()
             wait("The program has not ended") { session.isStopped }
         } finally {
@@ -72,15 +80,22 @@ class BloodDebugCompilerTest : BloodRunTestCase() {
 
     private fun line(session: XDebugSession): Int = session.currentStackFrame!!.sourcePosition!!.line + 1
 
+    private fun elements(session: XDebugSession, name: String): List<String> {
+        val children = children(variableValues(session).getValue(name))
+        return (0 until children.size()).map { presentation(children.getValue(it)) }
+    }
+
+    private fun variables(session: XDebugSession): Map<String, String> = variableValues(session).mapValues { presentation(it.value) }
+
     /** The scopes of the frame hold the variables. */
-    private fun variables(session: XDebugSession): Map<String, String> {
+    private fun variableValues(session: XDebugSession): Map<String, XValue> {
         val groups = ConcurrentLinkedQueue<XValueContainer>(listOf(session.currentStackFrame!!))
-        val values = ConcurrentHashMap<String, String>()
+        val values = ConcurrentHashMap<String, XValue>()
         generateSequence { groups.poll() }.forEach { container ->
             val children = children(container)
             for (i in 0 until children.topGroups.size) groups.add(children.topGroups[i])
             for (i in 0 until children.bottomGroups.size) groups.add(children.bottomGroups[i])
-            for (i in 0 until children.size()) values[children.getName(i)] = presentation(children.getValue(i))
+            for (i in 0 until children.size()) values[children.getName(i)] = children.getValue(i)
         }
         return values
     }
@@ -108,13 +123,17 @@ class BloodDebugCompilerTest : BloodRunTestCase() {
         return result.get()
     }
 
-    private fun presentation(value: XValue): String {
-        val result = CompletableFuture<String>()
+    private fun presentation(value: XValue): String = XValuePresentationUtil.computeValueText(compute(value))
+
+    private fun type(value: XValue): String? = compute(value).type
+
+    private fun compute(value: XValue): XValuePresentation {
+        val result = CompletableFuture<XValuePresentation>()
         value.computePresentation(object : XValueNode {
-            override fun setPresentation(icon: Icon?, type: String?, value: String, hasChildren: Boolean) { result.complete(value) }
-            override fun setPresentation(icon: Icon?, presentation: XValuePresentation, hasChildren: Boolean) {
-                result.complete(XValuePresentationUtil.computeValueText(presentation))
+            override fun setPresentation(icon: Icon?, type: String?, value: String, hasChildren: Boolean) {
+                result.complete(XRegularValuePresentation(value, type))
             }
+            override fun setPresentation(icon: Icon?, presentation: XValuePresentation, hasChildren: Boolean) { result.complete(presentation) }
             override fun setFullValueEvaluator(fullValueEvaluator: XFullValueEvaluator) = Unit
         }, XValuePlace.TREE)
         wait("No value") { result.isDone }
@@ -122,8 +141,13 @@ class BloodDebugCompilerTest : BloodRunTestCase() {
     }
 
     private companion object {
+        /** `let sum = ..`, where all variables are still in use. */
+        const val LINE = 13
+
         val SOURCE = """
             namespace app
+
+            struct Point { x: i32, flag: bool }
 
             fn total(prices: Vec<i32>) -> i32 { prices[0] + prices[1] }
 
@@ -131,8 +155,10 @@ class BloodDebugCompilerTest : BloodRunTestCase() {
                 let n: i32 = 7
                 let name = "tea"
                 let prices: Vec<i32> = [n, 2]
+                let flags: Vec<bool> = [true, false]
+                let point = Point { x: 1, flag: true }
                 let sum = total(prices)
-                if sum > 3 && name.len() > 1 { 3 } else { 0 }
+                if sum > point.x && flags[0] && point.flag && name.len() > 1 { 3 } else { 0 }
             }
         """.trimIndent() + "\n"
     }

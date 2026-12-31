@@ -9,8 +9,13 @@ import com.intellij.execution.executors.DefaultDebugExecutor
 import com.intellij.execution.executors.DefaultRunExecutor
 import com.intellij.execution.impl.ConsoleViewImpl
 import com.intellij.execution.runners.ProgramRunner
+import com.intellij.openapi.components.service
+import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.vfs.LocalFileSystem
+import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.job
 import org.bloodlang.intellij.run.BloodProgramConfiguration
+import org.bloodlang.intellij.run.BloodRunScope
 import org.bloodlang.intellij.run.BloodRunTestCase
 import org.bloodlang.intellij.toolchain.BloodToolchainEnvironment
 import org.bloodlang.intellij.toolchain.BloodToolchainException
@@ -66,6 +71,36 @@ class BloodDebugTest : BloodRunTestCase() {
         assertEquals(old, find(empty, tools = old))
         assertEquals(new, find(empty, home.resolve("llvm"), tools = old))
         assertEquals(plain, find(home.resolve("llvm"), home.resolve("bin")))
+    }
+
+    fun testTypeNames() {
+        val names = mapOf(
+            "unsigned long" to "u64", "char" to "i8", "bool" to "bool", "double" to "f64", "str" to "str", "Line" to "Line",
+            "Vec_i32" to "Vec<i32>", "Vec_Str" to "Vec<str>", "Option_Vec_Line" to "Option<Vec<Line>>", "Map_a_b" to "Map_a_b", "Vec_" to "Vec_",
+        )
+        assertEquals(names, names.mapValues { BloodTypeNames.of(it.key) })
+    }
+
+    /** Cancelling the progress of the build ends the compiler and leaves nothing behind. */
+    fun testCancelledBuild() {
+        variables["PATH"] = script(home.resolve("bin/lldb-dap"), "").parent.toString()
+        fakeBlood(
+            home.resolve(".blood/bin/blood"), "0.0.26",
+            "for a in \"\$@\"; do case \$a in */program) echo \"\$a\" > '$home/out';; esac; done; echo \$\$ > '$home/pid'; exec sleep 60",
+        )
+        val pid = home.resolve("pid")
+        val canceller = Thread {
+            while (!Files.exists(pid) || Files.size(pid) == 0L) Thread.sleep(20)
+            project.service<BloodRunScope>().scope.coroutineContext.job.cancelChildren()
+        }
+        canceller.start()
+        val error = debugFailure(program())
+        canceller.join()
+        assertTrue(error.toString(), error is ProcessCanceledException || error.message == "Not started")
+        val compiler = ProcessHandle.of(Files.readString(pid).trim().toLong())
+        wait("The compiler still runs", 10) { compiler.isEmpty || !compiler.get().isAlive }
+        val output = Path.of(Files.readString(home.resolve("out")).trim())
+        wait("The output directory is left behind", 10) { !Files.exists(output.parent) }
     }
 
     fun testBreakpointLines() {

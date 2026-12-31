@@ -62,7 +62,12 @@ class BloodDebugRunner : AsyncProgramRunner<RunnerSettings>() {
                     .onFailure { promise.setError(if (it is CancellationException) ProcessCanceledException(it) else it) }
             }
         }
-        job.invokeOnCompletion { if (!started) debug.discard() }
+        job.invokeOnCompletion {
+            if (started) return@invokeOnCompletion
+            debug.discard()
+            // When the job itself is cancelled, the block above ends before it can answer.
+            if (!promise.isDone) promise.setError(ProcessCanceledException())
+        }
         return promise
     }
 

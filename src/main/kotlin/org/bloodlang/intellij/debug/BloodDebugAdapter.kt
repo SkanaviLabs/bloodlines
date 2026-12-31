@@ -13,12 +13,19 @@ import com.intellij.platform.dap.DapBreakpointsDescription
 import com.intellij.platform.dap.DapCustomization
 import com.intellij.platform.dap.DapExecutionUiContext
 import com.intellij.platform.dap.DapExecutionUiSupport
+import com.intellij.platform.dap.DapExpressionSupport
+import com.intellij.platform.dap.DapInlineValueLocator
+import com.intellij.platform.dap.DapPresentationSupport
 import com.intellij.platform.dap.DebugAdapterDescriptor
 import com.intellij.platform.dap.DebugAdapterId
 import com.intellij.platform.dap.DebugAdapterSupportProvider
 import com.intellij.platform.dap.connection.CommandLineDebugAdapterHandle
 import com.intellij.platform.dap.connection.DebugAdapterHandle
+import com.intellij.platform.dap.xdebugger.DapXDebuggerPresentationFactory
+import com.intellij.platform.dap.xdebugger.DefaultDapEditorsProvider
 import com.intellij.terminal.TerminalExecutionConsole
+import com.intellij.xdebugger.XDebugSession
+import com.intellij.xdebugger.evaluation.XDebuggerEditorsProvider
 import org.bloodlang.intellij.run.BloodConsoleFilter
 import org.bloodlang.intellij.run.BloodProgramConfiguration
 import java.nio.file.Path
@@ -43,6 +50,17 @@ class BloodDebugAdapterDescriptor : DebugAdapterDescriptor<BloodDebugAdapterId>(
 
     override val customization: DapCustomization = object : DapCustomization() {
         override val executionUiSupport: DapExecutionUiSupport = BloodExecutionUi()
+        override val presentationSupport: DapPresentationSupport = object : DapPresentationSupport() {
+            override fun createPresentationFactory(inlineValueLocator: DapInlineValueLocator?): DapXDebuggerPresentationFactory =
+                BloodPresentationFactory(inlineValueLocator)
+        }
+        override val expressionSupport: DapExpressionSupport = object : DapExpressionSupport() {
+            /**
+             * Without the session, the platform does not ask for completions. Those of LLDB do not say what they
+             * replace, so the platform would insert them after the typed text: `du` became `dudue`.
+             */
+            override fun createEditorsProvider(session: XDebugSession): XDebuggerEditorsProvider = DefaultDapEditorsProvider()
+        }
     }
 
     override suspend fun launchDebugAdapter(

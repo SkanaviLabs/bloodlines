@@ -81,10 +81,36 @@ def str_summary(value, _internal):
     return (text_of(raw, lambda at, size: read(process, at, size)) or "") if raw is not None else ""
 
 
-def element_type(target, name):
-    """The type that `Vec_<name>` holds. Type names have no namespace, so two different types may share one."""
+class NoChildren:
+    """A `str` has nothing to expand."""
+
+    def __init__(self, _value, _internal):
+        pass
+
+    def num_children(self, _max_count=None):
+        return 0
+
+    def has_children(self):
+        return False
+
+    def get_child_index(self, _name):
+        return -1
+
+    def get_child_at_index(self, _index):
+        return None
+
+    def update(self):
+        return False
+
+
+def element_type(target, sibling, name):
+    """The type that `Vec_<name>` holds. Type names have no namespace, so two different types may share one.
+
+    `sibling` is any type of the program. The target itself may answer with a type of Swift, which has no size.
+    """
     if name in BASIC_TYPES:
-        return target.GetBasicType(BASIC_TYPES[name])
+        type = sibling.GetBasicType(BASIC_TYPES[name])
+        return type if type.GetByteSize() > 0 else None
     if name == "Str":
         # `Vec<str>`, or a `Vec` of a type of the program that is called `Str`.
         if target.FindTypes("Str").GetSize() > 0:
@@ -119,7 +145,7 @@ class VecChildren:
         )
         if pointer == 0 or length > MAX_LENGTH or (capacity != 0 and length > capacity):
             return False
-        type = element_type(self.value.GetTarget(), self.value.GetTypeName()[len("Vec_"):])
+        type = element_type(self.value.GetTarget(), items.GetType(), self.value.GetTypeName()[len("Vec_"):])
         if type is not None and type.IsValid():
             self.pointer, self.length, self.type = pointer, length, type
         return False
@@ -162,10 +188,11 @@ def __lldb_init_module(debugger, _internal):
     module = __name__
     for command in (
         "type summary add -w blood -F %s.str_summary str" % module,
+        "type synthetic add -w blood -l %s.NoChildren str" % module,
         "type summary add -w blood -e -x -F %s.vec_summary ^Vec_.+$" % module,
         "type synthetic add -w blood -x -l %s.VecChildren ^Vec_.+$" % module,
         # `i8` and `u8` are numbers, not characters.
-        'type format add -w blood -f d "signed char"',
+        'type format add -w blood -f d char "signed char"',
         'type format add -w blood -f u "unsigned char"',
         "type category enable blood",
     ):

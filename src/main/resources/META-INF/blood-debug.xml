@@ -1,0 +1,11 @@
+<!-- Debugging of programs with LLDB. Included by plugin.xml. -->
+<idea-plugin>
+    <extensions defaultExtensionNs="com.intellij">
+        <programRunner implementation="org.bloodlang.intellij.debug.BloodDebugRunner"/>
+
+        <xdebugger.breakpointType implementation="org.bloodlang.intellij.debug.BloodLineBreakpointType"/>
+
+        <platform.dap.debugAdapterSupportProvider
+            implementation="org.bloodlang.intellij.debug.BloodDebugAdapterSupportProvider"/>
+    </extensions>
+</idea-plugin>

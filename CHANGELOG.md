@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Debugging of programs with LLDB (`lldb-dap`): line breakpoints with conditions, stepping, the call stack, variables and
+  expressions. `str` shows its text and `Vec` its elements. Tests, script files outside a package and console input are not
+  supported, and enum values are not shown, because Blood's debug information does not describe them.
+
 ### Changed
 
 - When a workspace holds a second copy of one of its packages, such as vendored sources or an installed toolchain, names

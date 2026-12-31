@@ -40,6 +40,9 @@ dependencies {
         }
         // The test results tree. Also a <depends> in plugin.xml.
         bundledPlugin("com.intellij.platform.testRunner")
+        // The client for debug adapters. Also a <dependencies> entry in plugin.xml.
+        bundledModule("intellij.platform.dap")
+        bundledModule("intellij.platform.dap.protocol")
         testFramework(TestFrameworkType.Platform)
         zipSigner()
     }

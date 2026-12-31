@@ -156,33 +156,32 @@ internal abstract class BloodPatternParser(b: PsiBuilder) : BloodLookahead(b) {
     }
 
     /**
-     * Whether the brace at [open], after a pattern path in a header, holds the pattern's fields. The
-     * header's body starts at the next brace then. Before a brace on a new line, `{ a }` holds fields
-     * only on the line of its variant; `{}` is a body there, and the next brace a statement.
+     * Whether the brace at [open], after a pattern path in a header, holds the pattern's fields. Braces
+     * with a field marker such as `a:` or `..` always do. `{ a }` and `{}` are the header's body unless
+     * another brace or a test follows; before a brace on a new line, `{ a }` holds fields only on the
+     * line of its variant.
      */
     private fun patternFieldsFollow(open: Int): Boolean {
         val after = afterBraces(open)
         when (kind(after)) {
             T.AMPAMP, T.PIPE_PIPE -> return true
-            T.LBRACE -> return !newlineBefore(after) || when (braceShape(open)) {
-                BraceShape.FIELDS -> true
-                BraceShape.SHORTHAND -> !newlineBefore(open) && kind(open + 1) !== T.RBRACE
-                BraceShape.OTHER -> false
-            }
+            T.LBRACE -> if (!newlineBefore(after)) return true
             null -> return false
             else -> {}
         }
-        val alternative = kind(after) === T.PIPE
-        val inIf = directlyInIfPattern()
-        if (!inIf && !alternative) return false
-        val tested = inIf && isTestWord(after)
-        val readsLiterals = inIf && ifConditionReadsLiterals
         return when (braceShape(open)) {
-            BraceShape.FIELDS -> tested || alternative || readsLiterals
-            BraceShape.SHORTHAND -> tested && readsLiterals || alternative && !isLinePrefix(after)
+            BraceShape.FIELDS -> !startsWithColonAssign(open)
+            BraceShape.SHORTHAND -> when (kind(after)) {
+                T.LBRACE -> !newlineBefore(open) && kind(open + 1) !== T.RBRACE
+                T.PIPE -> !isLinePrefix(after)
+                else -> directlyInIfPattern() && ifConditionReadsLiterals && isTestWord(after)
+            }
             BraceShape.OTHER -> false
         }
     }
+
+    /** `{ x := ..`, a body whose first statement lacks its `let`. */
+    private fun startsWithColonAssign(open: Int): Boolean = kind(open + 2) === T.COLON && kind(open + 3) === T.EQ
 
     /** `{ name: pattern, short, .. }`; in a quote also a `..$fields` splice. */
     private fun parsePatternFields(matching: Boolean) {

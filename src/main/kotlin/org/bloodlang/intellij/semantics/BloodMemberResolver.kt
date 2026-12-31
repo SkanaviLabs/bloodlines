@@ -1266,7 +1266,7 @@ internal class BloodMemberResolver(private val session: BloodSemanticSession) {
                         "is_empty", "contains" -> BloodType.Builtin("bool")
                         "get", "pop" -> arg(0)
                         "get_view", "get_cloned", "first", "last" -> BloodType.Builtin("Option", listOf(arg(0)))
-                        "slice", "clone", "to_vec" -> BloodType.Builtin("Vec", listOf(arg(0)))
+                        "slice", "clone", "to_vec", "sorted_by_key" -> BloodType.Builtin("Vec", listOf(arg(0)))
                         "view_of", "slice_mut", "items" -> BloodType.Slice(arg(0))
                         "push", "clear", "sort", "sort_by", "retain" -> BloodType.Builtin("()")
                         "map" -> BloodType.Builtin("Vec", listOf(BloodType.TypeParam("U")))
@@ -1276,7 +1276,7 @@ internal class BloodMemberResolver(private val session: BloodSemanticSession) {
                     "Option" -> return when (name) {
                         "is_some", "is_none" -> BloodType.Builtin("bool")
                         "unwrap_or", "value" -> arg(0)
-                        "cloned" -> BloodType.Builtin("Option", listOf(arg(0)))
+                        "cloned", "view_of" -> BloodType.Builtin("Option", listOf(arg(0)))
                         "map", "and_then", "or", "take" -> BloodType.Builtin("Option", listOf(BloodType.TypeParam("U")))
                         "ok_or" -> BloodType.Builtin("Result", listOf(arg(0), BloodType.TypeParam("E")))
                         else -> null
@@ -1309,7 +1309,7 @@ internal class BloodMemberResolver(private val session: BloodSemanticSession) {
                         else -> null
                     }
                     "Box" -> return when (name) {
-                        "get", "view", "take" -> arg(0)
+                        "get", "view", "take", "into_inner" -> arg(0)
                         "set" -> BloodType.Builtin("()")
                         else -> null
                     }

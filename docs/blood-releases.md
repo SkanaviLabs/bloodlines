@@ -14,7 +14,8 @@ for it is already open, stop.
 
 ## 2. Check it
 
-Work on a new branch `blood-<version>` from an up-to-date `main`.
+Work on a new branch `blood-<version>` from an up-to-date `main`. Merge `origin/next` into it, so that what is ready there
+goes out with this release, and hold it to the same checks.
 
 ```bash
 scripts/check-blood-release.sh <version>

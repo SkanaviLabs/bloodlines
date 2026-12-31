@@ -440,6 +440,11 @@ class BloodSafeDeleteTest : BloodLightTestCase() {
         assertNoErrors()
     }
 
+    fun testLayerState() {
+        assertRefused("layer L: S {\n    fn a() -> u64 { n }\n    let <caret>n: u64 = 1\n}\n", "referenced")
+        assertDeletes("layer L: S {\n    let <caret>n: u64 = 1\n    fn a() -> u64 { 1 }\n}\n", "layer L: S {\n    fn a() -> u64 { 1 }\n}\n")
+    }
+
     fun testParameterWithArgumentsAtCallSitesIsKept() {
         assertRefused("fn f(a: u64, <caret>b: u64) -> u64 { a }\nfn g() -> u64 { f(1, 2) }\n", "referenced")
         assertRefused("struct L { x: u64 }\nfn L.m(l: L, <caret>b: u64) -> u64 { l.x }\nfn g(l: L) -> u64 { l.m(2) }\n", "referenced")

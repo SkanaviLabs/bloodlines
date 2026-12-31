@@ -64,6 +64,14 @@ interpolated references.</li>
     ]]></description>
 
     <change-notes><![CDATA[
+<p><b>1.1.7</b></p>
+<ul>
+<li>Checked against Blood 0.0.29: all of its source files parse without errors.</li>
+<li><code>@sealed</code> on a struct, trait or service; in other places it is reported as an error.</li>
+<li><code>pub impl</code>, and <code>pub</code> or <code>priv</code> on operations of an <code>impl</code> or
+<code>layer</code>, are reported as errors, as Blood 0.0.29 does.</li>
+<li><code>Option.view_of</code> and <code>Vec.sorted_by_key</code> in completion and type inference.</li>
+</ul>
 <p><b>1.1.6</b></p>
 <ul>
 <li>Checked against Blood 0.0.28: all of its source files parse without errors.</li>

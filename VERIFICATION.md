@@ -1,22 +1,22 @@
 # Verification
 
-Date: 2026-12-30, for 1.1.6 and Blood 0.0.28, on macOS (Apple Silicon).
+Date: 2026-12-31, for 1.1.7 and Blood 0.0.29, on macOS (Apple Silicon).
 
 ## Tests
 
-`./gradlew test` with `BLOOD_COMPILER` set to Blood 0.0.28: **884 tests**, 0 failures, 0 errors, 0 skipped, run as five
+`./gradlew test` with `BLOOD_COMPILER` set to Blood 0.0.29: **886 tests**, 0 failures, 0 errors, 0 skipped, run as four
 parts that together hold every test class. With that variable the run includes the end-to-end tests of New Project and of the
 run configurations with the real compiler. Without it, as on GitHub, those do nothing.
 
 ## Official Blood release
 
-`scripts/check-blood-release.sh` with Blood 0.0.28: all 6,800 files of the official repository parse without errors, the
-vocabulary matches, and the plugin agrees with the compiler on 1,177 of 1,223 samples from Blood's parser tests. The other 46
+`scripts/check-blood-release.sh` with Blood 0.0.29: all 7,018 files of the official repository parse without errors, the
+vocabulary matches, and the plugin agrees with the compiler on 1,178 of 1,224 samples from Blood's parser tests. The other 46
 are listed in `src/test/resources/blood-known-disagreements.txt`: refused code that the plugin does not report.
 
 ## Tried in IntelliJ IDEA 2026.3.2
 
-1.1.3 to 1.1.6 were not tried by hand; their changes are covered by the tests above.
+1.1.3 to 1.1.7 were not tried by hand; their changes are covered by the tests above.
 
 For 1.1.2, in a sandbox IDE with a copy of [Bloodshot](https://github.com/anomalyco/bloodshot) 0.1.0 after
 `bloodshot setup`, on a machine whose own Blood is 0.0.22:

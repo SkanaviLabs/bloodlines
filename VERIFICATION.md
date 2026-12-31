@@ -1,12 +1,12 @@
 # Verification
 
-Date: 2026-12-31, for 1.1.7 and Blood 0.0.29, on macOS (Apple Silicon).
+Date: 2026-12-31, for 1.2.0 and Blood 0.0.29, on macOS (Apple Silicon).
 
 ## Tests
 
-`./gradlew test` with `BLOOD_COMPILER` set to Blood 0.0.29: **886 tests**, 0 failures, 0 errors, 0 skipped, run as four
-parts that together hold every test class. With that variable the run includes the end-to-end tests of New Project and of the
-run configurations with the real compiler. Without it, as on GitHub, those do nothing.
+`./gradlew test` with `BLOOD_COMPILER` set to Blood 0.0.29: **897 tests**, 0 failures, 0 errors, 0 skipped, run as four
+parts that together hold every test class. With that variable the run includes the end-to-end tests of New Project, of the
+run configurations and of the debugger with the real compiler and LLDB. Without it, as on GitHub, those do nothing.
 
 ## Official Blood release
 
@@ -15,6 +15,18 @@ vocabulary matches, and the plugin agrees with the compiler on 1,178 of 1,224 sa
 are listed in `src/test/resources/blood-known-disagreements.txt`: refused code that the plugin does not report.
 
 ## Tried in IntelliJ IDEA 2026.3.2
+
+The debugger of 1.2.0, in a sandbox IDE with a copy of `marketplace/demo`, Blood 0.0.23 and the LLDB of Xcode 27.3, before
+the merge with 1.1.7:
+
+- Breakpoints set in the gutter, and none on an empty line; Debug from the gutter menu and the toolbar.
+- Stepping, switching frames, the variables tree, inline values, hovering, and expressions, valid and not.
+- A condition that holds and one that does not. Stop while paused, Rerun, the output in the console.
+- A failed build with a link to the error, a cancelled build, and the messages for a script outside a package and for a
+  missing `lldb-dap`.
+
+This found two errors that the tests had missed: completion in the expression field repeated the typed text, and `Vec<i32>`
+could show no elements. Both are fixed; the second has a test.
 
 1.1.3 to 1.1.7 were not tried by hand; their changes are covered by the tests above.
 
@@ -48,13 +60,14 @@ test, and did not come back in the IDE.
 ## Plugin Verifier
 
 `./gradlew buildPlugin verifyPluginProjectConfiguration verifyPluginStructure verifyPlugin`: **Compatible** with
-IU-263.9005.84 (IntelliJ IDEA 2026.3.2), the only IDE verified. It reports one use of an experimental API,
-`UIWizardUtil.runAfterOpened`, in the New Project wizard.
+IU-263.9005.84 (IntelliJ IDEA 2026.3.2), the only IDE verified. It reports 89 uses of
+experimental API: those of the debug adapter client of the platform (`com.intellij.platform.dap`), and
+`UIWizardUtil.runAfterOpened` in the New Project wizard.
 
 ## Not verified
 
 - By hand in the IDE: typing into the wizard, **Choose…**, the **Configure** and **Install** links of the error message, a real
   installation of a missing version, the run configuration editors, Stop, New Module, and the error
   color on the settings page.
-- PyCharm, GoLand and other smaller IDEs, and Windows.
+- PyCharm, GoLand and other smaller IDEs, and Windows. The debugger on Linux, and with an LLDB other than that of Xcode.
 - `signPlugin` and `publishPlugin` were not run by hand; the release workflow runs them.

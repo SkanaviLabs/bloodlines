@@ -66,6 +66,16 @@ comes with Xcode and with LLVM.</li>
     ]]></description>
 
     <change-notes><![CDATA[
+<p><b>1.2.0: debugger</b></p>
+<ul>
+<li>Debug programs with breakpoints, conditions, stepping, the call stack, variables and expressions. Start from the Debug
+button or the gutter icon of <code>main</code>.</li>
+<li>Structs show their fields, <code>str</code> its text and <code>Vec</code> its elements.</li>
+<li>It uses LLDB (<code>lldb-dap</code>), which comes with Xcode and its command line tools, and with LLVM 18 or newer. Tried
+only on macOS.</li>
+<li>Not supported yet: debugging tests, script files outside a package and console input. Values of enums,
+<code>Option</code> and <code>Result</code> are not shown.</li>
+</ul>
 <p><b>1.1.7</b></p>
 <ul>
 <li>Checked against Blood 0.0.29: all of its source files parse without errors.</li>

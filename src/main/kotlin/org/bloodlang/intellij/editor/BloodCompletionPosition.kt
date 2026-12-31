@@ -148,8 +148,14 @@ internal sealed class BloodCompletionPosition {
             if (previous?.text in BloodVocabulary.VISIBILITY_WORDS) return Keywords(BloodVocabulary.OPERATION_WORDS)
             val startsMember = newLine || previous?.elementType in setOf(T.LBRACE, T.RBRACE, T.SEMICOLON)
             if (!startsMember) return Keywords(BloodVocabulary.SIGNATURE_WORDS)
-            val words = BloodVocabulary.OPERATION_WORDS + BloodVocabulary.VISIBILITY_WORDS
-            return Keywords(if (type === T.LAYER_DECL) words + BloodVocabulary.LAYER_STEP_WORDS else words)
+            // Operations of an impl or a layer are as visible as their trait or service declares them.
+            return Keywords(
+                BloodVocabulary.OPERATION_WORDS + when (type) {
+                    T.IMPL_DECL -> emptyList()
+                    T.LAYER_DECL -> BloodVocabulary.LAYER_STEP_WORDS
+                    else -> BloodVocabulary.VISIBILITY_WORDS
+                },
+            )
         }
 
         private fun fieldLabel(leaf: PsiElement): FieldLabel? {

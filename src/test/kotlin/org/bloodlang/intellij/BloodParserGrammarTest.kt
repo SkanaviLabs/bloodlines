@@ -22,7 +22,7 @@ class BloodParserGrammarTest : BloodLightTestCase() {
     private fun errorCount(): Int = PsiTreeUtil.findChildrenOfType(myFixture.file, PsiErrorElement::class.java).size
 
     fun testAcceptedSamplesHaveNoErrors() {
-        for (sample in ACCEPTED) {
+        for (sample in ACCEPTED + ACCEPTED_DECLARATIONS) {
             val code = sample.trimIndent()
             val file = configure(code)
             val error = PsiTreeUtil.findChildOfType(file, PsiErrorElement::class.java)
@@ -31,7 +31,7 @@ class BloodParserGrammarTest : BloodLightTestCase() {
     }
 
     fun testRefusedSamplesReportErrorsAndKeepLaterDeclarations() {
-        for (sample in REFUSED) {
+        for (sample in REFUSED + REFUSED_DECLARATIONS) {
             val code = sample.trimIndent()
             val file = configure("$code\nfn after() -> u64 { 1 }")
             assertTrue("No error in\n$code", errorCount() > 0)
@@ -940,6 +940,106 @@ class BloodParserGrammarTest : BloodLightTestCase() {
         """,
         """
         fn f(o: O) { if (o) |v| { g(v) } }
+        """,
+        )
+
+        /** Accepted by the rules on modifiers and attributes that the compiler checks once every file parses. */
+        val ACCEPTED_DECLARATIONS = listOf(
+        """
+        @sealed
+        pub struct Token { pub id: u64 }
+        """,
+        """
+        @sealed pub trait Marker {}
+        """,
+        """
+        @sealed priv service Clock { fn now() -> u64 }
+        """,
+        """
+        @sealed pub shareable service Clock { fn now() -> u64 }
+        """,
+        """
+        @derive(Eq) @sealed
+        struct Token { id: u64 }
+        """,
+        """
+        trait T { pub fn a(x: Self) -> u64; }
+        """,
+        """
+        struct P {}
+        trait T {}
+        priv impl T for P {}
+        """,
+        """
+        struct P { x: u64 }
+        @derive priv impl Eq for P;
+        """,
+        )
+
+        /** Refused by the same rules; each has a syntax error although it parses. */
+        val REFUSED_DECLARATIONS = listOf(
+        """
+        struct P {}
+        trait T {}
+        pub impl T for P {}
+        """,
+        """
+        struct P { x: u64 }
+        @derive pub impl Eq for P;
+        """,
+        """
+        struct P {}
+        trait T { fn a(x: Self) -> u64; }
+        impl T for P { pub fn a(x: Self) -> u64 { 1 } }
+        """,
+        """
+        struct P {}
+        trait T { fn a(x: Self) -> u64; }
+        impl T for P { priv fn a(x: Self) -> u64 { 1 } }
+        """,
+        """
+        service S { fn a() -> u64 }
+        layer L: S { pub fn a() -> u64 { 1 } }
+        """,
+        """
+        service S { fn a() -> u64 }
+        layer L: S { priv fn a() -> u64 { 1 } }
+        """,
+        """
+        @sealed() pub struct A {}
+        """,
+        """
+        @sealed(k: 1) pub trait A {}
+        """,
+        """
+        @sealed @sealed pub struct A {}
+        """,
+        """
+        @sealed pub enum E { A }
+        """,
+        """
+        @sealed pub fn f() {}
+        """,
+        """
+        @sealed pub const C: u64 = 1
+        """,
+        """
+        @sealed type N = u64 where self > 0
+        """,
+        """
+        @sealed pub extern service E { fn f() -> u64 = "f"; }
+        """,
+        """
+        pub struct A { @sealed pub x: u64 }
+        """,
+        """
+        pub enum E { @sealed A }
+        """,
+        """
+        pub trait T { @sealed fn f(x: Self) -> u64; }
+        """,
+        """
+        fn f(@sealed x: u64) -> u64 { x }
         """,
         )
     }

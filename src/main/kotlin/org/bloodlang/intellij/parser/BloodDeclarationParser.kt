@@ -32,7 +32,7 @@ internal class BloodDeclarationParser(b: PsiBuilder) : BloodControlFlowParser(b)
         }
         while (!atFileEnd()) {
             ProgressManager.checkCanceled()
-            parseAttributes()
+            parseAttributes(item = true)
             parseItem()
         }
     }
@@ -52,7 +52,7 @@ internal class BloodDeclarationParser(b: PsiBuilder) : BloodControlFlowParser(b)
             return
         }
         val m = mark()
-        parseVisibility()
+        val visibility = parseVisibility()
         if (atContextual("copy")) {
             error("the `copy` modifier was removed; write `@derive(Copy)` above the declaration instead")
             wrapContextual()
@@ -66,6 +66,10 @@ internal class BloodDeclarationParser(b: PsiBuilder) : BloodControlFlowParser(b)
         when {
             linear && !atKeyword("struct") && !atKeyword("enum") -> error("`linear` applies to a struct or enum")
             (shareable || extern) && !atContextual("service") -> error("expected `service` after `${tokenText(pos - 1)}`")
+            "sealed" in attributes && extern -> error("`@sealed` is not allowed on an `extern service`")
+            "sealed" in attributes && !atKeyword("struct") && !atContextual("trait") && !atContextual("service") ->
+                error(SEALED_TARGET)
+            visibility == "pub" && atContextual("impl") -> error("an `impl` cannot be marked `pub`; omit `pub`")
         }
         val type = parseDeclaration(extern)
         if (type != null) {
@@ -210,13 +214,24 @@ internal class BloodDeclarationParser(b: PsiBuilder) : BloodControlFlowParser(b)
     // Attributes, visibility and names
     // ---------------------------------------------------------------------
 
-    private fun parseAttributes() {
+    /** Attributes before a declaration of the file ([item]) or before a member, field, variant or parameter. */
+    private fun parseAttributes(item: Boolean = false) {
         if (!at(T.AT)) {
             attributes = emptyList()
             return
         }
         val names = ArrayList<String>()
-        while (at(T.AT)) names.add(parseAttribute())
+        while (at(T.AT)) {
+            val name = parseAttribute()
+            if (name == "sealed") {
+                when {
+                    !item -> error(SEALED_TARGET)
+                    name in names -> error("duplicate `@sealed` attribute")
+                    kind(pos - 1) === T.RPAREN -> error("`@sealed` takes no arguments")
+                }
+            }
+            names.add(name)
+        }
         attributes = names
     }
 
@@ -267,14 +282,15 @@ internal class BloodDeclarationParser(b: PsiBuilder) : BloodControlFlowParser(b)
         }
     }
 
-    /** `pub` or `priv`; a field or variant may itself be named `pub`. */
-    private fun parseVisibility() {
-        var found = false
+    /** `pub` or `priv`, which is returned; a field or variant may itself be named `pub`. */
+    private fun parseVisibility(): String? {
+        var found: String? = null
         while (atKeyword("priv") || atContextual("pub") && word(pos + 1) != null && !newlineBefore(pos + 1)) {
-            if (found) error("`pub` and `priv` are visibility markers; write at most one")
+            if (found != null) error("`pub` and `priv` are visibility markers; write at most one")
+            found = tokenText(pos)
             wrapContextual()
-            found = true
         }
+        return found
     }
 
     /**
@@ -757,8 +773,12 @@ internal class BloodDeclarationParser(b: PsiBuilder) : BloodControlFlowParser(b)
     private fun parseMember(owner: Owner) {
         parseAttributes()
         val m: Marker? = mark()
-        parseVisibility()
+        val visibility = parseVisibility()
         if (atKeyword("fn")) {
+            if (visibility != null && (owner == Owner.IMPL || owner == Owner.LAYER)) {
+                val (kind, declaration) = if (owner == Owner.IMPL) "impl" to "trait" else "layer" to "service"
+                error("a $kind operation cannot be marked `$visibility`; visibility is declared on the `$declaration`")
+            }
             parseFunction(owner)
             m?.done(T.OP_DECL)
             return
@@ -787,6 +807,8 @@ internal class BloodDeclarationParser(b: PsiBuilder) : BloodControlFlowParser(b)
     }
 
     private companion object {
+        const val SEALED_TARGET = "`@sealed` is only allowed on a `trait`, `service`, or `struct`"
+
         /** Attributes that bind an extern function in place of `= "symbol"`. */
         val BINDING_ATTRIBUTES = setOf("objc", "objc_super", "objc_class", "objc_block", "c_symbol", "indirect")
     }

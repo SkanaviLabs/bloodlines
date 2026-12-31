@@ -548,6 +548,17 @@ class BloodTypeInferenceTest : BloodLightTestCase() {
         assertBindingType("b", "str")
     }
 
+    fun testBorrowedOptionAndSortedVecKeepTheirElementType() {
+        assertNoErrors(
+            configure(
+                "fn f(o: Option<str>, v: Vec<str>) {\n let a = o.view_of()\n" +
+                    " let b = v.sorted_by_key() |s| { s.len() }\n}",
+            ),
+        )
+        assertBindingType("a", "Option<str>")
+        assertBindingType("b", "Vec<str>")
+    }
+
     fun testBoxGivesItsValueBack() {
         assertNoErrors(configure("fn f() {\n let b = Box.new(\"a\")\n let v = b.into_inner()\n}"))
         assertBindingType("v", "str")

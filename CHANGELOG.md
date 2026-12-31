@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.1.7]
+
+### Added
+
+- Support for Blood 0.0.29. All 7,018 files of the official repository parse without errors.
+- `@sealed` on a `struct`, `trait` or `service`. Anywhere else, twice or with parentheses it is reported as an error.
+- `Option.view_of` and `Vec.sorted_by_key` in completion and type inference.
+
+### Changed
+
+- Reported as errors, as Blood 0.0.29 does: `pub impl`, and `pub` or `priv` on the operations of an `impl` or a `layer`. Their
+  visibility is that of the trait or service. Completion no longer offers the two words there.
+
 ## [1.1.6]
 
 ### Added

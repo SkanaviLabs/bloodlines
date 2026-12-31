@@ -26,10 +26,25 @@ class BloodCompilerAgreementTest : BloodLightTestCase() {
     private val corpus = System.getenv("BLOOD_CORPUS")?.let(::File)
 
     fun testCompilerAgreesWithGrammarSamples() {
+        assertCompilerAgrees(BloodParserGrammarTest.ACCEPTED, BloodParserGrammarTest.REFUSED, "fn")
+    }
+
+    /** The compiler looks at these only when every file of the package parses, so they are checked apart from the others. */
+    fun testCompilerAgreesWithDeclarationSamples() {
+        fun apart(samples: List<String>, prefix: String) =
+            samples.mapIndexed { index, sample -> "namespace p.$prefix$index\n${sample.trimIndent()}" }
+        assertCompilerAgrees(
+            apart(BloodParserGrammarTest.ACCEPTED_DECLARATIONS, "accepted"),
+            apart(BloodParserGrammarTest.REFUSED_DECLARATIONS, "refused"),
+            "namespace p.last\nstruct P {}\ntrait T {}\npub impl T for P {}",
+        )
+    }
+
+    private fun assertCompilerAgrees(acceptedSamples: List<String>, refusedSamples: List<String>, broken: String) {
         val compiler = compiler ?: return
-        val accepted = BloodParserGrammarTest.ACCEPTED.map { it.trimIndent() }
-        val refused = BloodParserGrammarTest.REFUSED.map { it.trimIndent() }
-        val errors = compilerSyntaxErrors(compiler, accepted + refused)
+        val accepted = acceptedSamples.map { it.trimIndent() }
+        val refused = refusedSamples.map { it.trimIndent() }
+        val errors = compilerSyntaxErrors(compiler, accepted + refused, broken)
         val wrong = accepted.indices.filter { it in errors }.map { "refused: ${errors[it]}\n${accepted[it]}" } +
             refused.indices.filter { it + accepted.size !in errors }.map { "accepted:\n${refused[it]}" }
         assertTrue("The compiler disagrees with BloodParserGrammarTest:\n${wrong.joinToString("\n\n")}", wrong.isEmpty())
@@ -96,14 +111,14 @@ class BloodCompilerAgreementTest : BloodLightTestCase() {
         return myFixture.doHighlighting(HighlightSeverity.ERROR).firstOrNull { it.text.startsWith("\\") }?.description
     }
 
-    /** The compiler's first syntax error for each of [sources] it refuses, by index. */
-    private fun compilerSyntaxErrors(compiler: File, sources: List<String>): Map<Int, String> {
+    /** The compiler's first syntax error for each of [sources] it refuses, by index. It must refuse [broken] too. */
+    private fun compilerSyntaxErrors(compiler: File, sources: List<String>, broken: String = "fn"): Map<Int, String> {
         val dir = FileUtil.createTempDirectory("blood-agreement", null)
         try {
             val project = dir.resolve("p").apply { mkdirs() }
             project.resolve("package.blood").writeText("Package { name: \"p\" }\n")
             // One file the compiler must refuse: without its error the output was not understood.
-            for ((index, source) in (sources + "fn").withIndex()) project.resolve("s$index.blood").writeText(source)
+            for ((index, source) in (sources + broken).withIndex()) project.resolve("s$index.blood").writeText(source)
             val output = dir.resolve("out.json")
             val process = ProcessBuilder(compiler.path, "--json", "--all-errors", "check", ".")
                 .directory(project)

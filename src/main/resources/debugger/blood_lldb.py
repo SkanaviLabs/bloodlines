@@ -3,7 +3,7 @@
 """Shows the text of Blood's `str` and the elements of `Vec<T>` in LLDB.
 
 The debug information of Blood describes `str` only by its size, and the elements of a `Vec` only by the name of
-its type, such as `Vec_i32`. The layouts below were read from programs built with Blood 0.0.23, 0.0.28 and 0.0.29. A value
+its type, such as `Vec_i32`. The layouts below were read from programs built with Blood 0.0.23 and 0.0.28 to 0.0.30. A value
 that does not fit them is left as LLDB shows it: Blood frees a value after its last use, so memory may hold anything.
 """
 

@@ -1,9 +1,9 @@
 # Marketplace film
 
-`film.blood` is the 69-second film on the plugin page: <https://youtu.be/NXPUZak2Cbc>. It is written in Blood for
-[Bloodshot](https://github.com/anomalyco/bloodshot) and was rendered with revision `c6153d6`. Picture, timing and soundtrack are all
-in that file. The IDE is redrawn and animated after the plugin's behaviour, on the code of `../demo`. `bloodlines.mp4` is the
-rendered film; it is large and not in git.
+`film.blood` is the 77-second film on the plugin page: <https://youtu.be/pbnXOF-FVdA>. It is written in Blood for
+[Bloodshot](https://github.com/anomalyco/bloodshot) and was rendered with revision `c6153d6`. Picture, timing and soundtrack
+are all in that file. The IDE is redrawn and animated after the plugin's behaviour, on the code of `../demo`.
+`bloodlines.mp4` is the rendered film; it is large and not in git.
 
 The look is the plugin's own: the red and cream of its icon, rounded lines and JetBrains Mono. It keeps away from the typefaces
 and torn labels of blood-lang.org, and the film says that the plugin is independent. It names no Blood version.

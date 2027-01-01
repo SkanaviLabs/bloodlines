@@ -70,6 +70,9 @@ comes with Xcode and with LLVM.</li>
 <ul>
 <li>Checked against Blood 0.0.30: all of its source files parse without errors. Its syntax and standard library are those of
 0.0.29, so nothing changes in the editor.</li>
+<li>Fixed: cancelling a debug build, or the start of a program or test, in the moment the process starts no longer leaves
+that process running.</li>
+<li>The film and the screenshots on the plugin page show the debugger.</li>
 <li>Blood 0.0.30 no longer accepts projects that pin an older version in <code>toolchain:</code>. Raise the pin to run
 them with 0.0.30.</li>
 </ul>

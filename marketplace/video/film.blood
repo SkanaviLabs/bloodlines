@@ -29,9 +29,9 @@ priv const WH: f32 = 422.0
 priv const CLAIM: u64 = 4000
 priv const SHOTS: u64 = 8000
 priv const SHOT: u64 = 4000
-priv const ALSO: u64 = 60000
-priv const END: u64 = 64000
-priv const TOTAL: u64 = 69000
+priv const ALSO: u64 = 68000
+priv const END: u64 = 72000
+priv const TOTAL: u64 = 77000
 priv const ICON: u32 = 20u32
 
 /// One feature: its chapter and its words.
@@ -56,15 +56,27 @@ priv fn shots() -> Vec<Shot> {
         Shot { chapter: 4, label: "new project", say: "fresh blood: application, library or workspace." },
         Shot { chapter: 4, label: "green triangle", say: "press it and get the blood pumping." },
         Shot { chapter: 4, label: "test tree", say: "your blood tests are back: expected, actual, line." },
+        Shot { chapter: 4, label: "breakpoints", say: "freeze the heartbeat. see what every value holds." },
+        Shot { chapter: 4, label: "step & evaluate", say: "one step, one beat. type an expression, get the answer." },
     ]
 }
 
 priv fn extras() -> Vec<str> {
     ["extract variable", "go to class", "structure view", "breadcrumbs", "code folding", "smart typing",
-        "rerun failed tests", "new blood file", "color scheme page", "toolchain detection"]
+        "rerun failed tests", "conditional breakpoints", "new blood file", "color scheme page", "toolchain detection"]
+}
+
+/// A variable in the debugger, with the widths of its name and its type.
+pub struct Local {
+    name: str
+    kind: str
+    value: str
+    w_name: f32
+    w_kind: f32
 }
 
 pub struct Film {
+    locals: Vec<Local>
     shots: Vec<Shot>
     label_w: Vec<f32>
     extras: Vec<str>
@@ -179,7 +191,7 @@ priv fn claim(film: Film, t: u64, mut stage: bloodshot.Stage, mut v: ui.View<blo
         label(mut v, mut stage, "ext", ".blood", 42.0 + film.w_just + 14.0, 384.0, film.w_ext, size, pose)
     }
     if past(t, CLAIM + 1500) {
-        write(mut v, mut stage, "fine", "finds your Blood toolchain by itself, then runs and tests with it.", 42.0, 456.0, 17.0, MONO, DIM)
+        write(mut v, mut stage, "fine", "finds your Blood toolchain by itself, then runs, tests and debugs with it.", 42.0, 456.0, 17.0, MONO, DIM)
     }
 }
 
@@ -201,6 +213,10 @@ priv const GREEN: ui.Color = ui.Color.srgb(98u8, 178u8, 100u8, 1.0)
 priv const ALARM: ui.Color = ui.Color.srgb(240u8, 84u8, 100u8, 1.0)
 priv const SUN: ui.Color = ui.Color.srgb(242u8, 197u8, 92u8, 1.0)
 priv const LINK: ui.Color = ui.Color.srgb(107u8, 155u8, 250u8, 1.0)
+
+priv const STOPPED: ui.Color = ui.Color.srgb(64u8, 37u8, 43u8, 1.0)
+priv const PAUSED: ui.Color = ui.Color.srgb(50u8, 79u8, 140u8, 1.0)
+priv const LOCAL: ui.Color = ui.Color.srgb(232u8, 150u8, 104u8, 1.0)
 
 priv const CODE: u8 = 19u8
 priv const ITALIC: u8 = 20u8
@@ -287,8 +303,9 @@ priv fn paint(film: Film, t: u64, dawn: u64, mut v: ui.View<bloodshot.PreviewMsg
     }
 }
 
-/// The window: tabs, line numbers from `first`, the current line and the code.
-priv fn editor(film: Film, t: u64, dawn: u64, mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, tabs: [str], open: u64, lines: [str], first: u64, now: f32) {
+/// The window: tabs, line numbers from `first`, the current line and the code. A breakpoint on line `stop` replaces its
+/// number, and the program is paused on line `pause`.
+priv fn editor(film: Film, t: u64, dawn: u64, mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, tabs: [str], open: u64, lines: [str], first: u64, now: f32, stop: f32 = -1.0, pause: f32 = -1.0) {
     let _ = bloodshot.draw_panel(mut v, "win", ui.Rect.new(WX, WY, WW, WH), bloodshot.PanelSpec { fill: PAPER })
     let x = WX + 8.0
     for i in 0..tabs.len {
@@ -300,10 +317,12 @@ priv fn editor(film: Film, t: u64, dawn: u64, mut v: ui.View<bloodshot.PreviewMs
     }
     let _ = bloodshot.draw_panel(mut v, "tabline", ui.Rect.new(WX, WY + 34.0, WW, 1.0), bloodshot.PanelSpec { fill: ROW })
     if now >= 0.0 { let _ = bloodshot.draw_panel(mut v, "now", ui.Rect.new(WX, row(now), WW, LH), bloodshot.PanelSpec { fill: ROW }) }
+    if stop >= 0.0 { let _ = bloodshot.draw_panel(mut v, "stop", ui.Rect.new(X0 - 6.0, row(stop), WX + WW - X0 + 6.0, LH), bloodshot.PanelSpec { fill: STOPPED }) }
+    if pause >= 0.0 { let _ = bloodshot.draw_panel(mut v, "pause", ui.Rect.new(X0 - 6.0, row(pause), WX + WW - X0 + 6.0, LH), bloodshot.PanelSpec { fill: PAUSED }) }
     let _ = bloodshot.draw_panel(mut v, "gutter", ui.Rect.new(X0 - 7.0, WY + 35.0, 1.0, WH - 35.0), bloodshot.PanelSpec { fill: ROW })
     for i in 0..lines.len {
         let n = "${first + i}"
-        write(mut v, mut stage, "no$i", n, 74.0 - n.len.to_f32() * 8.4, row(i.to_f32()) + 3.0, 14.0, CODE, if i.to_f32() == now { FAINT } else { ui.Color.srgb(75u8, 80u8, 89u8, 1.0) })
+        if i.to_f32() != stop { write(mut v, mut stage, "no$i", n, 74.0 - n.len.to_f32() * 8.4, row(i.to_f32()) + 3.0, 14.0, CODE, if i.to_f32() == now { FAINT } else { ui.Color.srgb(75u8, 80u8, 89u8, 1.0) }) }
         paint(film, t, dawn, mut v, mut stage, "ln$i", lines[i], X0, row(i.to_f32()))
     }
 }
@@ -760,6 +779,114 @@ priv fn scene_tests(film: Film, t: u64, at: u64, mut stage: bloodshot.Stage, mut
     mark(mut v, mut stage, "why", ui.Rect.new(WX + 372.0, top + 74.0, 22.0 * film.glyph, 47.0), arrive(t, at + 2060, 260))
 }
 
+/// The run configuration and its two buttons, at the right of the tabs.
+priv fn buttons(mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage) {
+    write(mut v, mut stage, "conf", "shop.cart.main", 744.0, WY + 9.0, 13.5, SANS, UI)
+    play(mut stage, 864.0, WY + 17.0, 0.9)
+    let (x, y): (f32, f32) = (893.0, WY + 17.5)
+    for i in 0..3 {
+        let d = 4.0 * (i.to_f32() - 1.0)
+        stroke(mut stage, x - 8.0, y + 1.5 * d, x + 8.0, y + 1.5 * d, 1.5, GREEN)
+    }
+    dot(mut stage, x, y - 4.0, 3.6, GREEN)
+    dot(mut stage, x, y + 0.5, 5.2, GREEN)
+    dot(mut stage, x, y + 2.5, 4.8, GREEN)
+}
+
+priv fn arrow(mut stage: bloodshot.Stage, x: f32, y0: f32, y1: f32) {
+    let d: f32 = if y1 > y0 { -4.0 } else { 4.0 }
+    stroke(mut stage, x, y0, x, y1, 1.6, UI)
+    stroke(mut stage, x - 4.0, y1 + d, x, y1, 1.6, UI)
+    stroke(mut stage, x + 4.0, y1 + d, x, y1, 1.6, UI)
+    stroke(mut stage, x - 6.0, 369.0, x + 6.0, 369.0, 1.6, UI)
+}
+
+priv const DEBUG: f32 = 345.0
+priv const PANE: f32 = 290.0
+priv const OVER: f32 = 352.0
+
+priv fn local_y(i: f32) -> f32 { DEBUG + 69.0 + 24.0 * i }
+
+/// The Debug window: the buttons, the call stack on `line` and the values. `typed` is the expression.
+priv fn debugger(film: Film, t: u64, mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, u: f32, paused: bool, line: str, names: [u64], typed: str) {
+    drawer(mut v, mut stage, "Debug", "shop.cart.main", DEBUG, u)
+    let ry = DEBUG + 20.0
+    let _ = bloodshot.draw_panel(mut v, "resume", ui.Rect.new(318.0, ry - 6.0, 2.4, 12.0), bloodshot.PanelSpec { fill: GREEN })
+    play(mut stage, 328.0, ry, 0.85)
+    // Step over, into and out.
+    stroke(mut stage, OVER - 7.0, ry, OVER, ry - 5.5, 1.6, UI)
+    stroke(mut stage, OVER, ry - 5.5, OVER + 7.0, ry, 1.6, UI)
+    stroke(mut stage, OVER + 7.0, ry, OVER + 7.0, ry - 5.5, 1.6, UI)
+    stroke(mut stage, OVER + 7.0, ry, OVER + 1.5, ry, 1.6, UI)
+    stroke(mut stage, OVER - 6.0, 369.0, OVER + 6.0, 369.0, 1.6, UI)
+    arrow(mut stage, OVER + 27.0, ry - 7.0, ry + 1.0)
+    arrow(mut stage, OVER + 53.0, ry + 1.0, ry - 7.0)
+    let _ = bloodshot.draw_panel(mut v, "pane", ui.Rect.new(PANE, DEBUG + 36.0, 1.0, 540.0 - DEBUG - 36.0), bloodshot.PanelSpec { fill: EDGE })
+    let hot = typed.len > 0
+    let _ = bloodshot.draw_panel(mut v, "ask", ui.Rect.new(PANE + 1.0, DEBUG + 37.0, WX + WW - PANE - 3.0, 27.0), bloodshot.PanelSpec { fill: PAPER, border: if hot { BUTTON } else { ROW }, border_w: if hot { 2.0 } else { 1.0 } })
+    if hot { write(mut v, mut stage, "ask_t", typed, PANE + 14.0, DEBUG + 40.0, CS, CODE, UI) }
+    else { write(mut v, mut stage, "ask_t", "Evaluate expression", PANE + 14.0, DEBUG + 41.0, 15.0, CODE, FAINT) }
+    if paused {
+        let _ = bloodshot.draw_panel(mut v, "frame_on", ui.Rect.new(WX + 8.0, DEBUG + 41.0, PANE - WX - 16.0, 26.0), bloodshot.PanelSpec { fill: PICK, radius: 4.0 })
+        write(mut v, mut stage, "fr0", "shop.cart.checkout", WX + 18.0, DEBUG + 44.0, 15.5, SANS, UI)
+        write(mut v, mut stage, "fr0_l", line, WX + 196.0, DEBUG + 44.0, 15.5, SANS, UI)
+        write(mut v, mut stage, "fr1", "shop.cart.main", WX + 18.0, DEBUG + 72.0, 15.5, SANS, UI)
+        write(mut v, mut stage, "fr1_l", ":6", WX + 196.0, DEBUG + 72.0, 15.5, SANS, UI)
+        for i in 0..names.len {
+            let one = film.locals[names[i]]
+            let y = local_y(i.to_f32())
+            let x = PANE + 16.0
+            write(mut v, mut stage, "v$i", one.name, x, y, 16.0, SANS, if one.name == "result" { LINK } else { LOCAL })
+            write(mut v, mut stage, "vk$i", one.kind, x + one.w_name, y, 16.0, SANS, FAINT)
+            write(mut v, mut stage, "vv$i", one.value, x + one.w_name + one.w_kind, y, 16.0, SANS, UI)
+        }
+    }
+    stage.layer_end(v)
+}
+
+/// A value that the IDE shows after the code of line `r`, `c` characters in.
+priv fn inline_value(film: Film, mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, r: f32, c: f32, text: str, hot: bool) {
+    write(mut v, mut stage, "in${r.to_u64()}", text, col(film, c), row(r) + 1.8, CS, ITALIC, if hot { ui.Color.srgb(160u8, 176u8, 212u8, 1.0) } else { FAINT })
+}
+
+priv fn scene_breakpoint(film: Film, t: u64, at: u64, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    let all = checkout()
+    let set = past(t, at + 1000)
+    let held = past(t, at + 2250)
+    editor(film, t, 0, mut v, mut stage, ["checkout.blood"], 0, all[4..], 21, -1.0, if set { 2.0 } else { -1.0 }, if held { 2.0 } else { -1.0 })
+    buttons(mut v, mut stage)
+    if set { dot(mut stage, 66.0, row(2.0) + 12.0, 7.6, ALARM) }
+    if held {
+        // The window cuts the first one off, as the IDE does.
+        inline_value(film, mut v, mut stage, 1.0, 51.0, "first: {sku:\"green tea\", price", false)
+        inline_value(film, mut v, mut stage, 2.0, 45.0, "subtotal: 4300", true)
+    }
+    let u = arrive(t, at + 1900, 300)
+    if u > 0.002 { debugger(film, t, mut v, mut stage, u, held, ":23", [1, 2, 3], "") }
+    mark(mut v, mut stage, "bp", ui.Rect.new(56.0, row(2.0) + 2.0, 20.0, 20.0), arrive(t, at + 1020, 240) * (1.0 - glide(t, at + 2100, 200)))
+    mark(mut v, mut stage, "vals", ui.Rect.new(PANE + 12.0, local_y(0.0), 400.0, 70.0), arrive(t, at + 2500, 260))
+    if !past(t, at + 1130) { mouse(t, mut v, mut stage, 420.0, 420.0, 66.0, row(2.0) + 12.0, at + 1000, true) }
+    else if !past(t, at + 2200) { mouse(t, mut v, mut stage, 66.0, row(2.0) + 12.0, 893.0, WY + 18.0, at + 1750, true) }
+}
+
+priv fn scene_step(film: Film, t: u64, at: u64, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    let all = checkout()
+    let over = past(t, at + 1000)
+    let done = past(t, at + 3000)
+    editor(film, t, 0, mut v, mut stage, ["checkout.blood"], 0, all[4..], 21, -1.0, 2.0, if over { 3.0 } else { 2.0 })
+    buttons(mut v, mut stage)
+    dot(mut stage, 66.0, row(2.0) + 12.0, 7.6, ALARM)
+    inline_value(film, mut v, mut stage, 1.0, 51.0, "first: {sku:\"green tea\", price", false)
+    inline_value(film, mut v, mut stage, 2.0, 45.0, "subtotal: 4300", !over)
+    // Line 24 leaves no room for its value in this window; the list below shows it.
+    let ask = "first.price * first.qty"
+    let names: Vec<u64> = if done { [0, 1, 2, 3, 4] } else if over { [1, 2, 3, 4] } else { [1, 2, 3] }
+    debugger(film, t, mut v, mut stage, 1.0, true, if over { ":24" } else { ":23" }, names, ask[..typed(t, at + 1750, 45, ask.len)])
+    if over && !done { mark(mut v, mut stage, "due", ui.Rect.new(PANE + 12.0, local_y(3.0), 136.0, 22.0), arrive(t, at + 1040, 240)) }
+    if done { mark(mut v, mut stage, "res", ui.Rect.new(PANE + 12.0, local_y(0.0), 150.0, 22.0), arrive(t, at + 3040, 240)) }
+    if !past(t, at + 1600) { mouse(t, mut v, mut stage, 560.0, 300.0, OVER + 1.0, DEBUG + 20.0, at + 1000, true) }
+}
+
 // ── Blood ────────────────────────────────────────────────────────────────────────────────────
 
 priv const DEEP: ui.Color = ui.Color.srgb(170u8, 24u8, 32u8, 1.0)
@@ -875,8 +1002,16 @@ priv fn racing(at_ms: u64) -> bool {
     }
 }
 
-/// Hearts beat on the half seconds between whole ones, and on the whole ones too while racing.
-priv fn beats_at(k: u64) -> bool { k % 2 == 1 || racing(500 * k) }
+priv const HOLD: u64 = SHOTS + 13 * SHOT + 2250
+priv const STEP: u64 = SHOTS + 14 * SHOT + 1000
+
+/// True while the debugger holds the program: the heart waits too.
+priv fn holding(at_ms: u64) -> bool { at_ms >= HOLD && at_ms < ALSO }
+
+/// Hearts beat on the half seconds between whole ones, and on the whole ones too while racing. In the debugger a step is a beat.
+priv fn beats_at(k: u64) -> bool {
+    if holding(500 * k) { 500 * k == STEP } else { k % 2 == 1 || racing(500 * k) }
+}
 
 priv fn bump(d: f32, at: f32, width: f32) -> f32 {
     let q = (d - at) / width
@@ -958,7 +1093,8 @@ priv fn drop(t: u64, v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stag
     if r < 0.5 { return }
     let s = bloodshot.secs(t)
     let shake: f32 = if mood == 2 { 1.6 * std.f32.sin(s * 15.0) } else { 0.0 }
-    let beat = bloodshot.flash(t, t - t % bloodshot.ms(500), bloodshot.ms(300))
+    let still = holding(t / bloodshot.ms(1))
+    let beat = if still { bloodshot.flash(t, bloodshot.ms(STEP), bloodshot.ms(300)) } else { bloodshot.flash(t, t - t % bloodshot.ms(500), bloodshot.ms(300)) }
     let top: f32 = 109.0
     let cy = top + 2.1 * r
     let len = std.num.max<f32>(std.f32.sqrt((fx - x) * (fx - x) + (fy - cy) * (fy - cy)), 1.0)
@@ -976,7 +1112,7 @@ priv fn drop(t: u64, v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stag
 
 /// What the drop does in feature `i`, which starts at `at` ms, and what splashes there.
 priv fn company(film: Film, t: u64, i: u64, at: u64, v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage) {
-    let spots: [f32; 13] = [650.0, 720.0, 760.0, 744.0, 850.0, 740.0, 648.0, 756.0, 640.0, 862.0, 884.0, 648.0, 744.0]
+    let spots: [f32; 15] = [650.0, 720.0, 760.0, 744.0, 850.0, 740.0, 648.0, 756.0, 640.0, 862.0, 884.0, 648.0, 744.0, 690.0, 650.0]
     let from = if i == 0 { 60.0 } else { spots[i - 1] }
     let u = glide(t, at + 60, 640)
     let x = lerp(from, spots[i], u)
@@ -995,13 +1131,17 @@ priv fn company(film: Film, t: u64, i: u64, at: u64, v: ui.View<bloodshot.Previe
         10 => if past(t, at + 2750) { 1 } else { 0 }
         11 => if past(t, at + 2500) { 1 } else { 0 }
         12 => if past(t, at + 1500) { 2 } else { 0 }
+        13 => if past(t, at + 2250) { 2 } else { 0 }
+        14 => if past(t, at + 3000) { 1 } else if past(t, at + 1000) { 0 } else { 2 }
         _ => calm
     }
     let (fx, fy): (f32, f32) = match i {
         0 => (260.0, 460.0), 1 => (520.0, 330.0), 2 => if past(t, at + 1750) { (250.0, 400.0) } else { (370.0, 290.0) }
         3 => (330.0, 470.0), 4 => (470.0, 260.0), 5 => (340.0, 360.0), 6 => (150.0, 335.0)
         7 => if past(t, at + 1500) { (300.0, 470.0) } else { (400.0, 190.0) }
-        8 => (310.0, 216.0), 9 => (300.0, 170.0), 10 => (640.0, 350.0), 11 => (250.0, 440.0), _ => (520.0, 440.0)
+        8 => (310.0, 216.0), 9 => (300.0, 170.0), 10 => (640.0, 350.0), 11 => (250.0, 440.0), 12 => (520.0, 440.0)
+        13 => if past(t, at + 2100) { (450.0, 440.0) } else if past(t, at + 1130) { (893.0, 135.0) } else { (66.0, 216.0) }
+        _ => if past(t, at + 1600) { (420.0, 395.0) } else { (352.0, 365.0) }
     }
     let ink = BLOOD
     if i == 0 && past(t, at + 750) && !past(t, at + 2250) {
@@ -1047,6 +1187,8 @@ priv fn company(film: Film, t: u64, i: u64, at: u64, v: ui.View<bloodshot.Previe
         10 => [(2000, 638.0, 346.0, 0.7), (2750, 748.0, 346.0, 0.7)]
         11 => [(1000, 86.0, row(2.5), 0.8), (1750, 180.0, row(3.8), 0.8), (2560, 230.0, 440.0, 1.0)]
         12 => [(1500, 86.0, row(4.5), 0.9)]
+        13 => [(1000, 66.0, row(2.5), 1.0), (1750, 893.0, 136.0, 0.7)]
+        14 => [(1000, OVER, 365.0, 0.7), (3000, 380.0, 424.0, 1.0)]
         _ => []
     }
     for k in 0..hits.len() {
@@ -1078,7 +1220,9 @@ priv fn feature(film: Film, t: u64, mut stage: bloodshot.Stage, mut v: ui.View<b
         9 => scene_delete(film, t, at, mut stage, mut v)
         10 => scene_project(film, t, at, mut stage, mut v)
         11 => scene_run(film, t, at, mut stage, mut v)
-        _ => scene_tests(film, t, at, mut stage, mut v)
+        12 => scene_tests(film, t, at, mut stage, mut v)
+        13 => scene_breakpoint(film, t, at, mut stage, mut v)
+        _ => scene_step(film, t, at, mut stage, mut v)
     }
     poster(v, mut stage, film.chapters[s.chapter], WX, 80.0, 0.0, INK, if fresh { arrive(t, at, 220) } else { 1.0 }, 1.3)
     let u = arrive(t, at, 260)
@@ -1098,7 +1242,7 @@ priv fn feature(film: Film, t: u64, mut stage: bloodshot.Stage, mut v: ui.View<b
 
 priv fn also(film: Film, t: u64, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
     poster(v, mut stage, film.also, WX, 80.0, 0.0, INK, arrive(t, ALSO, 220), 1.3)
-    let done = past(t, ALSO + 2500)
+    let done = past(t, ALSO + 250 * film.extras.len())
     let next = std.num.min<u64>((t / bloodshot.ms(1) - ALSO) / 250, film.extras.len() - 1)
     let goal = film.extra_at[next]
     drop(t, v, mut stage, 850.0, 19.0, 0.0, goal.x + goal.w * 0.5, goal.y, if done { 1 } else { 0 }, BLOOD, false)
@@ -1161,7 +1305,7 @@ priv fn soundtrack() -> audio.Buffer {
     score.boom(audio.BoomSpec { at_ns: bloodshot.ms(1000), vel: 0.6, decay_ms: 420.0 })
     score.riser_ns(audio.Rack.tension_riser(), bloodshot.ms(1200), bloodshot.ms(1960), -16.0)
     score.boom(audio.BoomSpec { at_ns: bloodshot.ms(1960), vel: 1.0 })
-    let beats: Vec<u64> = [2500, 3500, 5500, 6500, 66000, 67000, 68000]
+    let beats: Vec<u64> = [2500, 3500, 5500, 6500, END + 2000, END + 3000, END + 4000]
     for i in 0..beats.len() {
         score.drum_hit(audio.DrumSpec { rack: kit, at_ns: bloodshot.ms(beats[i]), vel: 0.95, pitch_st: -4.0 })
         score.drum_hit(audio.DrumSpec { rack: kit, at_ns: bloodshot.ms(beats[i] + 220), vel: 0.6, pitch_st: -6.0 })
@@ -1171,18 +1315,18 @@ priv fn soundtrack() -> audio.Buffer {
         score.drum_hit(audio.DrumSpec { rack: kit, role: .Clap, at_ns: bloodshot.ms(CLAIM + 500 * i), vel: 0.7 })
     }
     score.riser_ns(audio.Rack.tension_riser(), bloodshot.ms(7000), bloodshot.ms(SHOTS), -13.0)
-    // The groove: bars 5 to 32.
-    score.drums(kit, .Kick, 5u32, 32u32, "x.....x.x.x.....", "9.....6.9.7.....")
-    score.drums(kit, .Clap, 5u32, 32u32, "....x.......x...", "....7.......7...")
-    score.drums(kit, .ClosedHat, 5u32, 32u32, "x.xxx.x.x.xxx.x.", "5.735.7.5.735.7.")
-    score.drums(kit, .OpenHat, 9u32, 32u32, "..............x.", "..............5.")
+    // The groove: bars 5 to 36.
+    score.drums(kit, .Kick, 5u32, 36u32, "x.....x.x.x.....", "9.....6.9.7.....")
+    score.drums(kit, .Clap, 5u32, 36u32, "....x.......x...", "....7.......7...")
+    score.drums(kit, .ClosedHat, 5u32, 36u32, "x.xxx.x.x.xxx.x.", "5.735.7.5.735.7.")
+    score.drums(kit, .OpenHat, 9u32, 36u32, "..............x.", "..............5.")
     let bar: u32 = 5u32
-    while bar <= 32u32 {
+    while bar <= 36u32 {
         let line = match (bar - 5u32) % 4u32 { 0u32 => "1..1..8.1.1..5..", 1u32 => "1..1..8.1.1..3..", 2u32 => "6..6..6.6.6..5..", _ => "7..7..7.7.7..5.." }
         score.bass(sub, bar, bar, line, "9..7..6.9.7..6..", 1, 0.0)
         bar += 1u32
     }
-    score.pluck(audio.Rack.glass_fm_pluck(), 9u32, 32u32, "1..5..3...5.3...", "5..4..4...3.4...", 3)
+    score.pluck(audio.Rack.glass_fm_pluck(), 9u32, 36u32, "1..5..3...5.3...", "5..4..4...3.4...", 3)
     // Each chapter opens with weight; each picture answers on its third beat.
     let list = shots()
     for i in 0..list.len() {
@@ -1191,22 +1335,22 @@ priv fn soundtrack() -> audio.Buffer {
     }
     // Keys, clicks and landings: (scene, first ms, step ms, count).
     let keys: Vec<(u64, u64, u64, u64)> = [(4, 1000, 160, 4), (5, 400, 110, 6), (5, 2250, 220, 2), (6, 500, 220, 2), (6, 2750, 180, 2),
-        (7, 2400, 130, 5), (8, 1000, 150, 4), (10, 700, 150, 4)]
+        (7, 2400, 130, 5), (8, 1000, 150, 4), (10, 700, 150, 4), (14, 1750, 45, 23)]
     for i in 0..keys.len() {
         let (scene, from, step, n) = keys[i]
         for k in 0..n { score.cue_ns(audio.Rack.hardware_foley(), .FoleyTick, bloodshot.ms(SHOTS + SHOT * scene + from + step * k), -5.0, 0.0, 0.1) }
     }
     let hits: Vec<(u64, u64)> = [(0, 2500), (1, 1480), (2, 1750), (3, 1000), (4, 2500), (5, 3000), (6, 1000), (6, 2930), (7, 1500), (8, 2000),
-        (9, 1250), (10, 2000), (10, 2750), (11, 1000), (11, 1750), (11, 2500), (12, 1500)]
+        (9, 1250), (10, 2000), (10, 2750), (11, 1000), (11, 1750), (11, 2500), (12, 1500), (13, 1000), (13, 1750), (13, 2250), (14, 1000), (14, 3000)]
     for i in 0..hits.len() {
         let (scene, ms) = hits[i]
         score.cue_ns(audio.Rack.hardware_foley(), .FoleyThock, bloodshot.ms(SHOTS + SHOT * scene + ms), -3.0, 0.0, 0.0)
     }
     score.drum_hit(audio.DrumSpec { rack: kit, role: .Clap, at_ns: bloodshot.ms(SHOTS + 9 * SHOT + 2520), vel: 1.1 })
-    for i in 0..10 {
+    for i in 0..extras().len() {
         score.cue_ns(audio.Rack.hardware_foley(), .FoleyTick, bloodshot.ms(ALSO + 250 * (i + 1)), -3.0, i.to_f32() * 0.7, if i % 2 == 0 { -0.3 } else { 0.3 })
     }
-    score.riser_ns(audio.Rack.tension_riser(), bloodshot.ms(63000), bloodshot.ms(END), -11.0)
+    score.riser_ns(audio.Rack.tension_riser(), bloodshot.ms(END - 1000), bloodshot.ms(END), -11.0)
     score.boom(audio.BoomSpec { at_ns: bloodshot.ms(END), vel: 1.1, decay_ms: 1200.0 })
     score.tail_fade(bloodshot.ms(TOTAL - 500))
     let tr = audio.sfx.Track.new(bloodshot.ms(TOTAL), 48000u32)
@@ -1215,7 +1359,7 @@ priv fn soundtrack() -> audio.Buffer {
     for i in 0..falls.len() { tr.sweep(bloodshot.ms(falls[i] - 320), 760.0, 2600.0, 260.0, 0.9, -0.4, 0.4, 0.5) }
     // A drip: a short tone that bends up.
     let drips: Vec<(u64, u64)> = [(0, 2300), (2, 1810), (3, 1700), (3, 1950), (4, 2560), (5, 3040), (6, 1150), (6, 1450), (6, 1750), (6, 2050),
-        (6, 2350), (6, 2650), (7, 1500), (7, 1700), (8, 2000), (8, 2090), (8, 2180), (9, 2560), (10, 2000), (10, 2750), (11, 1000), (11, 1750), (12, 1500)]
+        (6, 2350), (6, 2650), (7, 1500), (7, 1700), (8, 2000), (8, 2090), (8, 2180), (9, 2560), (10, 2000), (10, 2750), (11, 1000), (11, 1750), (12, 1500), (13, 1000), (13, 1750), (14, 1000), (14, 3000)]
     for i in 0..drips.len() {
         let (scene, ms) = drips[i]
         let high = 1.0 + 0.5 * chance(i).to_f64()
@@ -1225,7 +1369,7 @@ priv fn soundtrack() -> audio.Buffer {
     for k in 2 * SHOTS / 1000..2 * END / 1000 {
         if beats_at(k) { tr.glide_tone(bloodshot.ms(500 * k), 70.0, 987.0, 988.0, 0.0, 0.0, 0.13) }
     }
-    let more: Vec<u64> = [1000, 1960, 2700, 3000, 3300, 64700, 65100, 65600]
+    let more: Vec<u64> = [1000, 1960, 2700, 3000, 3300, END + 700, END + 1100, END + 1600]
     for i in 0..more.len() { tr.glide_tone(bloodshot.ms(more[i]), 95.0, 330.0, 1100.0, 0.1, -0.1, 0.34) }
     tr.master_clean(-14.5, -1.5)
 }
@@ -1247,6 +1391,13 @@ priv fn build_scene(wav: Option<str>) -> bloodshot.Scene<Film> needs { std.sys.F
     let list = shots()
     let label_w: Vec<f32> = []
     for i in 0..list.len() { label_w.push(bloodshot.exact_advance(list[i].label, 20.0, BOLD)) }
+    let locals: Vec<Local> = []
+    let values: Vec<(str, str, str)> = [("result", "{u64} ", "2500"), ("first", "{Line} ", "{sku:\"green tea\", price:1250, qty:2}"),
+        ("second", "{Line} ", "{sku:\"mug\", price:1800, qty:1}"), ("subtotal", "{u64} ", "4300"), ("due", "{u64} ", "4799")]
+    for i in 0..values.len() {
+        let (name, kind, value) = values[i]
+        locals.push(Local { name: name.clone(), kind: "= $kind", value: value.clone(), w_name: bloodshot.exact_advance("$name ", 16.0, SANS), w_kind: bloodshot.exact_advance("= $kind", 16.0, SANS) })
+    }
     let names = extras()
     let extra_at: Vec<ui.Rect> = []
     let x = WX
@@ -1260,7 +1411,7 @@ priv fn build_scene(wav: Option<str>) -> bloodshot.Scene<Film> needs { std.sys.F
     let chapters: Vec<bloodshot.DisplayLine> = []
     for name in ["read", "navigate", "write", "refactor", "run"] { chapters.push(poster_line(name, 46.0)?) }
     let claims: Vec<bloodshot.DisplayLine> = []
-    for name in ["read. navigate.", "write. refactor.", "run. test."] { claims.push(poster_line(name, 74.0)?) }
+    for name in ["read. navigate.", "write. refactor.", "run. test. debug."] { claims.push(poster_line(name, 74.0)?) }
 
     let seq = bloodshot.Seq.new()
     let _ = seq.beat("Drop")
@@ -1294,7 +1445,7 @@ priv fn build_scene(wav: Option<str>) -> bloodshot.Scene<Film> needs { std.sys.F
         title: "Bloodlines", duration_ns: bloodshot.ms(TOTAL), tl: seq.compile_timeline()?
         spec: bloodshot.CanvasSpec.hd1080p60()
         rig: Film {
-            shots: move list, label_w: move label_w, extras: move names, extra_at: move extra_at
+            locals: move locals, shots: move list, label_w: move label_w, extras: move names, extra_at: move extra_at
             chapters: move chapters, claims: move claims
             title: poster_line("bloodlines", 148.0)?, end_title: poster_line("bloodlines", 140.0)?, also: poster_line("also in the blood", 46.0)?
             glyph: bloodshot.exact_advance("0000000000", CS, CODE) / 10.0

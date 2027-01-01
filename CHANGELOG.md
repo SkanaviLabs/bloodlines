@@ -6,6 +6,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.2.1]
+
+### Added
+
+- Support for Blood 0.0.30. All 7,022 files of the official repository parse without errors. Its syntax and the public API of
+  its standard library are those of 0.0.29, so nothing had to change for it.
+
+### Changed
+
+- The film and the screenshots on the Marketplace page show the debugger.
+
+### Fixed
+
+- Cancelling a debug build, or the start of a program or test, in the moment the process starts no longer leaves that
+  process running.
+
+Blood 0.0.30 refuses projects that pin an older version in `toolchain:`, and programs that reassign a borrowed variable while
+a slot borrowed from it is still in use. The plugin does not report either while you type; they show when the code is run.
+
 ## [1.2.0]
 
 ### Added

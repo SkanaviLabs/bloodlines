@@ -25,7 +25,8 @@ import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicReference
 
 /** Remembers that the user stopped the process: its exit code does not tell. */
-class BloodProcessHandler(commandLine: GeneralCommandLine) : KillableColoredProcessHandler(commandLine) {
+class BloodProcessHandler(process: Process, commandLine: GeneralCommandLine) :
+    KillableColoredProcessHandler(process, commandLine.commandLineString, commandLine.charset) {
 
     @Volatile
     var isStopped: Boolean = false
@@ -62,7 +63,8 @@ abstract class BloodRunState(
     fun prepare() {
         if (!Files.isDirectory(workingDirectory)) throw ExecutionException("Working directory does not exist: $workingDirectory")
         val toolchain = BloodToolchainUi.requireToolchain(environment.project, workingDirectory)
-        prepared.set(BloodProcessHandler(configuration.commandLine(toolchain, arguments)))
+        val commandLine = configuration.commandLine(toolchain, arguments)
+        prepared.set(BloodProcesses.start(commandLine) { BloodProcessHandler(it, commandLine) })
     }
 
     /** Stops a process that was prepared but never shown: nothing else would. */

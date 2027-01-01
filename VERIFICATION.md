@@ -1,16 +1,16 @@
 # Verification
 
-Date: 2026-12-31, for 1.2.0 and Blood 0.0.29, on macOS (Apple Silicon).
+Date: 2026-12-31, for 1.2.1 and Blood 0.0.30, on macOS (Apple Silicon).
 
 ## Tests
 
-`./gradlew test` with `BLOOD_COMPILER` set to Blood 0.0.29: **897 tests**, 0 failures, 0 errors, 0 skipped, run as four
+`./gradlew test` with `BLOOD_COMPILER` set to Blood 0.0.30: **899 tests**, 0 failures, 0 errors, 0 skipped, run as five
 parts that together hold every test class. With that variable the run includes the end-to-end tests of New Project, of the
 run configurations and of the debugger with the real compiler and LLDB. Without it, as on GitHub, those do nothing.
 
 ## Official Blood release
 
-`scripts/check-blood-release.sh` with Blood 0.0.29: all 7,018 files of the official repository parse without errors, the
+`scripts/check-blood-release.sh` with Blood 0.0.30: all 7,022 files of the official repository parse without errors, the
 vocabulary matches, and the plugin agrees with the compiler on 1,178 of 1,224 samples from Blood's parser tests. The other 46
 are listed in `src/test/resources/blood-known-disagreements.txt`: refused code that the plugin does not report.
 
@@ -28,7 +28,7 @@ the merge with 1.1.7:
 This found two errors that the tests had missed: completion in the expression field repeated the typed text, and `Vec<i32>`
 could show no elements. Both are fixed; the second has a test.
 
-1.1.3 to 1.1.7 were not tried by hand; their changes are covered by the tests above.
+1.2.1 and 1.1.3 to 1.1.7 were not tried by hand; their changes are covered by the tests above.
 
 For 1.1.2, in a sandbox IDE with a copy of [Bloodshot](https://github.com/anomalyco/bloodshot) 0.1.0 after
 `bloodshot setup`, on a machine whose own Blood is 0.0.22:

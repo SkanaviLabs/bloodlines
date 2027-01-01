@@ -8,7 +8,7 @@ plugins {
 }
 
 group = "com.skanavi.bloodlines"
-version = "1.1.7"
+version = "1.2.0"
 
 /**
  * Optional path to an installed IntelliJ IDEA (2026.3+). Accepts either the
@@ -40,6 +40,9 @@ dependencies {
         }
         // The test results tree. Also a <depends> in plugin.xml.
         bundledPlugin("com.intellij.platform.testRunner")
+        // The client for debug adapters. Also a <dependencies> entry in plugin.xml.
+        bundledModule("intellij.platform.dap")
+        bundledModule("intellij.platform.dap.protocol")
         testFramework(TestFrameworkType.Platform)
         zipSigner()
     }

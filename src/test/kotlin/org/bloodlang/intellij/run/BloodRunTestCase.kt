@@ -7,6 +7,7 @@ import com.intellij.execution.ExecutionListener
 import com.intellij.execution.ExecutionManager
 import com.intellij.execution.RunManager
 import com.intellij.execution.configurations.ConfigurationFactory
+import com.intellij.execution.executors.DefaultDebugExecutor
 import com.intellij.execution.executors.DefaultRunExecutor
 import com.intellij.execution.process.ProcessEvent
 import com.intellij.execution.process.ProcessHandler
@@ -90,6 +91,25 @@ abstract class BloodRunTestCase : BloodToolchainTestCase() {
         }
         connection.disconnect()
         return Run(environment, started, output.toString(), handler.exitCode!!)
+    }
+
+    /** Presses Debug and waits until there is a tab or an error. */
+    protected fun debug(configuration: BloodProgramConfiguration): Pair<RunContentDescriptor?, Throwable?> {
+        val environment = ExecutionEnvironmentBuilder.create(project, DefaultDebugExecutor.getDebugExecutorInstance(), configuration).build()
+        var descriptor: RunContentDescriptor? = null
+        var failure: Throwable? = null
+        val connection = project.messageBus.connect(testRootDisposable)
+        connection.subscribe(ExecutionManager.EXECUTION_TOPIC, object : ExecutionListener {
+            override fun processNotStarted(executorId: String, environment: ExecutionEnvironment, cause: Throwable?) {
+                failure = cause ?: AssertionError("Not started")
+            }
+        })
+        environment.callback = ProgramRunner.Callback { descriptor = it }
+        environment.runner.execute(environment)
+        wait("Debugging has not started") { descriptor != null || failure != null }
+        connection.disconnect()
+        descriptor?.let { Disposer.register(testRootDisposable, it) }
+        return descriptor to failure
     }
 
     protected fun wait(message: String, seconds: Int = 60, condition: () -> Boolean) {

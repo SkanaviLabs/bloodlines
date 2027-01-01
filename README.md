@@ -106,6 +106,15 @@ the IntelliJ Platform. Only running code and creating projects use an installed 
   - a test tree with expected and actual values, captured output, compile errors of refused tests, navigation and
     Rerun Failed Tests. `blood test` reports at its end, so the tree fills only then and shows no durations;
   - links for the `file:line:column` locations in the output.
+- **Debugging** of programs with LLDB: the Debug button on a *Program* configuration builds it with `--symbols` and starts it
+  under `lldb-dap`:
+  - line breakpoints with conditions, stepping, the call stack, variables and expressions;
+  - structs show their fields, `str` its text and `Vec` its elements. Blood's debug information does not describe enums,
+    `Option` and `Result`, so their values are not shown, and it frees a value after its last use, so a variable may
+    show leftovers after that line;
+  - expressions and conditions are evaluated by LLDB in C++ syntax: `p.x + 1` works, calls of Blood functions do not;
+  - not supported: tests (`blood test` has no debug information), script files outside a package, and input from the console;
+  - `lldb-dap` is taken from the `PATH`, and on macOS otherwise from Xcode or its command line tools. Tried only on macOS.
 - **Toolchain detection**: the path under **Settings | Languages & Frameworks | Blood** if there is one, otherwise
   `$BLOOD_HOME`, the default directory (`~/.blood`, on Windows `%LOCALAPPDATA%\Programs\Blood`) and the `PATH`.
   `blood` chooses the version that a project pins with `toolchain`. A missing one is downloaded only after a click

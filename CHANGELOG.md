@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.2.0]
+
+### Added
+
+- Debugging of programs with LLDB (`lldb-dap`), from the Debug button and the gutter menu of `main`: line breakpoints with
+  conditions, stepping, the call stack, variables, inline values and expressions. Compiler errors are shown in the Debug
+  window, with links.
+- In the debugger, structs show their fields, `str` its text and `Vec` its elements, with the type names of Blood.
+
+Not supported: debugging tests, script files outside a package and console input. The values of enums, `Option` and `Result`
+are not shown, because Blood's debug information does not describe them. Debugging needs LLDB 18 or newer, which comes with
+Xcode and its command line tools, and was tried only on macOS.
+
 ## [1.1.7]
 
 ### Added

@@ -17,6 +17,7 @@ import com.intellij.openapi.util.io.FileUtil
 import com.intellij.util.execution.ParametersListUtil
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import org.bloodlang.intellij.run.BloodProcesses
 import org.bloodlang.intellij.run.BloodProgramConfiguration
 import org.bloodlang.intellij.toolchain.BloodToolchainService
 import org.bloodlang.intellij.toolchain.BloodToolchainUi
@@ -57,7 +58,9 @@ class BloodDebugState(
         val program = output.resolve(if (BloodToolchainService.getInstance().environment.windows) "program.exe" else "program")
 
         val commandLine = configuration.commandLine(toolchain, configuration.debugBuildArguments(program))
-        val result = run(KillableColoredProcessHandler(commandLine))
+        val result = run(
+            BloodProcesses.start(commandLine) { KillableColoredProcessHandler(it, commandLine.commandLineString, commandLine.charset) },
+        )
         if (result.exitCode != 0 || !Files.isRegularFile(program)) throw BloodBuildFailure(commandLine.commandLineString, result)
 
         val formatter = output.resolve(FORMATTER)

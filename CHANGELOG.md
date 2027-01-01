@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Cancelling a debug build, or the start of a program or test, in the moment the process starts no longer leaves that
+  process running.
+
 ## [1.2.0]
 
 ### Added
